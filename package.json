@@ -1,0 +1,9 @@
+{
+  "name": "tunaro",
+  "version": "1.0.0",
+  "description": "Put any sound on any picture or video clip, right in the browser.",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
