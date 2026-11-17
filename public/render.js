@@ -1,0 +1,154 @@
+// Real-time render: draw the visual onto a canvas, mix the audio with Web Audio,
+// and record both with MediaRecorder.
+import { SIZES, drawFrame, drawSlideshow, applyLook } from './draw.js';
+
+const FPS = 30;
+
+/** WhatsApp Status refuses videos over about 10 MB, so aim a little under. */
+export const TARGET_BYTES = 9.5 * 1024 * 1024;
+export const AUDIO_BPS = 128_000;
+
+/** Highest video bitrate that keeps a clip of `seconds` under TARGET_BYTES. */
+export function videoBitrate(seconds) {
+  const total = (TARGET_BYTES * 8 * 0.97) / Math.max(1, seconds); // 3% for the container
+  return Math.round(Math.min(5_000_000, Math.max(800_000, total - AUDIO_BPS)));
+}
+
+export function pickMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const ok = (m) => MediaRecorder.isTypeSupported(m);
+  // MP4 with H.264 plays everywhere, including WhatsApp and Instagram.
+  if (ok('video/mp4;codecs=avc1.42E01E,mp4a.40.2')) return 'video/mp4;codecs=avc1.42E01E,mp4a.40.2';
+  // Some Chromium builds call VP9 video "MP4", which WhatsApp may refuse. Only
+  // trust a plain MP4 when the browser can't record WebM at all (Safari).
+  const webm = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(ok);
+  if (webm) return webm; // offered as an MP4 conversion after recording
+  return ok('video/mp4') ? 'video/mp4' : null;
+}
+
+const once = (el, ev) => new Promise((res, rej) => {
+  el.addEventListener(ev, res, { once: true });
+  el.addEventListener('error', () => rej(new Error('Could not play the video')), { once: true });
+});
+
+/**
+ * @param {object} o
+ * @param {{kind:'image'|'video', url:string, el:HTMLImageElement|HTMLVideoElement, w:number, h:number}} o.visual
+ * @param {AudioBuffer} o.audio
+ * @param {number} o.start  @param {number} o.end
+ * @param {'1:1'|'9:16'|'16:9'} o.format  @param {'fill'|'fit'} o.fit
+ * @param {'replace'|'mix'} o.mix  @param {number} o.newVol  @param {number} o.origVol
+ * @param {number[]|null} [o.cuts]  slideshow change times, seconds into the selection
+ * @param {string} [o.look]  filter name, see LOOKS in draw.js
+ * @param {(p:number)=>void} o.onProgress  @param {AbortSignal} o.signal
+ */
+export async function render(o) {
+  const mime = pickMime();
+  if (!mime) throw new Error('This browser cannot record video. Try Chrome, Edge, Firefox or Safari 16+.');
+  const [W, H] = SIZES[o.format];
+  const dur = o.end - o.start;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const ac = new AudioContext();
+  await ac.resume();
+  const dest = ac.createMediaStreamDestination();
+
+  // new sound: the trimmed selection, with a short fade-out so it doesn't click
+  const music = ac.createBufferSource();
+  music.buffer = o.audio;
+  const musicGain = ac.createGain();
+  music.connect(musicGain).connect(dest);
+
+  // visual source; videos get their own element so the preview isn't affected
+  let src = o.visual.el, vid = null;
+  if (o.visual.kind === 'video') {
+    vid = document.createElement('video');
+    vid.src = o.visual.url;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.muted = o.mix !== 'mix';
+    const ready = once(vid, 'loadeddata');
+    vid.load();
+    await ready;
+    if (o.mix === 'mix') {
+      const orig = ac.createMediaElementSource(vid); // routes the video's sound into the mix only
+      const g = ac.createGain();
+      g.gain.value = o.origVol;
+      orig.connect(g).connect(dest);
+    }
+    src = vid;
+  }
+
+  const stream = new MediaStream([
+    ...canvas.captureStream(FPS).getVideoTracks(),
+    ...dest.stream.getAudioTracks(),
+  ]);
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrate(dur), audioBitsPerSecond: AUDIO_BPS });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+
+  // Seconds into the selection; stays 0 until recording starts.
+  let elapsed = () => 0;
+  const draw = () => {
+    if (o.visual.kind === 'images') drawSlideshow(ctx, W, H, o.visual.items, elapsed(), dur, o.fit, o.cuts);
+    else drawFrame(ctx, W, H, src, o.visual.w, o.visual.h, o.fit);
+    applyLook(ctx, W, H, o.look);
+  };
+  draw();
+
+  let ticker, finished = false;
+  const cleanup = () => {
+    clearInterval(ticker);
+    try { music.stop(); } catch { /* not started or already stopped */ }
+    vid?.pause();
+    if (vid) { vid.removeAttribute('src'); vid.load(); }
+    stream.getTracks().forEach((t) => t.stop());
+    ac.close();
+  };
+
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      if (finished) return;
+      finished = true;
+      if (rec.state !== 'inactive') rec.stop();
+      cleanup();
+      reject(new DOMException('Cancelled', 'AbortError'));
+    };
+    if (o.signal?.aborted) return abort();
+    o.signal?.addEventListener('abort', abort, { once: true });
+
+    rec.onstop = () => {
+      if (o.signal?.aborted) return;
+      finished = true;
+      cleanup();
+      const type = mime.split(';')[0];
+      resolve({ blob: new Blob(chunks, { type }), type, ext: type === 'video/mp4' ? 'mp4' : 'webm', width: W, height: H, duration: dur });
+    };
+
+    const begin = async () => {
+      if (vid) { vid.currentTime = 0; await vid.play(); }
+      rec.start(250);
+      const t0 = ac.currentTime + 0.05;
+      const vol = o.mix === 'mix' ? o.newVol : 1;
+      musicGain.gain.setValueAtTime(vol, t0);
+      musicGain.gain.setValueAtTime(vol, t0 + Math.max(0, dur - 0.25));
+      musicGain.gain.linearRampToValueAtTime(0, t0 + dur);
+      music.start(t0, o.start, dur);
+      elapsed = () => Math.min(dur, Math.max(0, ac.currentTime - t0));
+      // setInterval keeps ticking (slowly) in background tabs, unlike requestAnimationFrame
+      ticker = setInterval(() => {
+        draw();
+        o.onProgress?.(Math.min(1, Math.max(0, (ac.currentTime - t0) / dur)));
+      }, 1000 / FPS);
+      music.onended = () => {
+        if (finished) return;
+        o.onProgress?.(1);
+        setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); }, 200);
+      };
+    };
+    begin().catch((e) => { if (!finished) { finished = true; cleanup(); reject(e); } });
+  });
+}
