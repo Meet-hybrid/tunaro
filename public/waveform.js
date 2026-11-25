@@ -19,6 +19,13 @@ export class Trimmer {
 
   get duration() { return this.buffer ? this.buffer.duration : 0; }
 
+  /** Swap in a processed version of the same sound (same length), keeping the selection. */
+  replace(buffer) {
+    const { start, end } = this;
+    this.load(buffer);
+    this.set(start, end);
+  }
+
   load(buffer) {
     this.buffer = buffer;
     // mix channels down once; peaks are computed per redraw from this
