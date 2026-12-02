@@ -4,10 +4,13 @@ Put any sound on any picture or video clip, and export a video ready for social 
 
 ## Features
 
-1. **Pick part of the sound.** A waveform with drag handles chooses which part of the song or voice clip to use. You can play the selection before creating the video.
-2. **Format presets.** Choose Square (1:1), Portrait (9:16, for Reels and TikTok) or Landscape (16:9, for YouTube). Then pick **Fill** (crop the edges) or **Show everything**, which puts the whole picture over a blurred background.
-3. **Original video audio.** When the visual is a video, either replace its sound completely or mix it with the new sound. In mix mode each sound has its own volume slider.
-4. **Progress and sharing.** A progress bar shows while the video is created, with a Cancel button. Afterwards you can download the video. On phones, a Share button sends it straight to WhatsApp, Instagram and other apps.
+1. **Templates.** One tap on Birthday, Church event, Throwback, Party or Memories sets the format, look, text style and slideshow style together. Everything stays editable, and a template never overwrites text you typed yourself.
+2. **One picture, a slideshow, or a video.** Choose several pictures at once, or keep adding with **+ Add pictures** (up to 30). Each thumbnail has buttons to move it earlier or later, or remove it; tap one to see it in the preview. The pictures share the chosen part of the sound equally, with a short crossfade between them, or choose **Change on the beat ♪**: Tunaro finds the music's tempo and moves each change to the nearest beat (sounds without a clear beat, like speech, fall back to even timing). Between pictures, choose a **Fade**, **Slide** or **Zoom** transition; on each picture, **Still** or a **Gentle zoom** that slowly moves in or out. **Play selection** plays the slideshow in time with the sound. A single video works as before; videos and pictures can't be mixed yet.
+3. **Add a sound or record your voice.** Choose a song or voice clip, or press **Record your voice** to record from the microphone, with a timer and a level meter (up to 5 minutes). A waveform with drag handles then chooses which part to use, and you can play the selection before creating the video. **Voice effects** (Deeper, Chipmunk, Robot, Echo, Radio) change the sound without changing its length, so it stays in time; Normal restores the original.
+4. **Format presets.** Choose Square (1:1), Portrait (9:16, for Reels and TikTok) or Landscape (16:9, for YouTube). Then pick **Fill** (crop the edges) or **Show everything**, which puts the whole picture over a blurred background. A **Look** row adds a filter: Original, Warm, Cool, B&W, Vintage or Vivid. Looks are built from canvas blend modes, so they look the same in every browser, and the preview matches the exported video.
+5. **Text on the video.** Type a title or message (up to 3 lines) and choose a style (Bold, Box, Neon or Classic) and a position (top, middle or bottom). Text is laid out at a fixed scale, so line breaks in the preview match the exported video exactly. **Make captions from the voice** turns speech into timed caption lines with Whisper running in the browser (the voice is never uploaded; the model, about 60 MB, downloads the first time). Each line can be corrected before exporting. Captions use the text style, and move to the middle if the title is at the bottom.
+6. **Original video audio.** When the visual is a video, either replace its sound completely or mix it with the new sound. In mix mode each sound has its own volume slider.
+7. **Progress and sharing.** A progress bar shows while the video is created, with a Cancel button. Afterwards you can download the video. On phones, a Share button sends it straight to WhatsApp, Instagram and other apps.
 
 ## Run
 
@@ -23,12 +26,18 @@ There are no dependencies to install. It needs a modern browser: Chrome, Edge, F
 |---|---|
 | `public/app.js` | Screens, file loading, preview, render button, result and sharing |
 | `public/waveform.js` | Waveform drawing and the draggable trim handles |
-| `public/draw.js` | Fits the image or video into the chosen format |
+| `public/draw.js` | Fits a picture or video into the chosen format, applies the look (filter) and text, and draws slideshows with transitions and gentle zoom |
 | `public/render.js` | Records the canvas and the mixed audio into a video file |
+| `public/beats.js` | Finds the tempo and beats of a sound, for slideshows that change on the beat |
+| `public/effects.js` | Voice effects: pitch shifting without changing speed, robot, echo and radio |
+| `public/captions.js` | Speech to timed captions with Whisper in the browser |
+| `public/convert.js` | Converts a WebM recording to MP4 in the browser, for WhatsApp |
 
 The video is recorded in real time, so a 30-second clip takes about 30 seconds to create. Keep the tab open while it records: browsers slow down background tabs.
 
-The output is MP4 where the browser can record it (recent Chrome, Edge and Safari) and WebM otherwise (Firefox). Videos are 1080×1080, 1080×1920 or 1920×1080.
+The output is MP4 where the browser can record H.264 (recent Chrome, Edge and Safari). Other browsers, such as Firefox, record WebM, which WhatsApp and many phones won't open; the result screen then offers **Convert to MP4 for WhatsApp**. That runs ffmpeg compiled to WebAssembly inside the browser, so the video is still never uploaded. The converter (about 31 MB) is downloaded from the jsDelivr CDN the first time it is used; see [`public/vendor/README.md`](public/vendor/README.md).
+
+Every video is encoded to stay under about 9.5 MB, because WhatsApp Status refuses larger files: short clips get up to 5 Mbit/s, longer ones less. Videos are 1080×1080, 1080×1920 or 1920×1080.
 
 ## Deploying
 

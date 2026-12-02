@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tunaro</title>
+  <meta name="description" content="Put any sound on any picture or video clip, right in your browser." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236d5efc'/%3E%3Cpath d='M8 20v-8M12 24V8M16 18v-4M20 22V10M24 19v-6' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Tunaro</div>
+    <p class="tagline">Put any sound on any picture or clip. Nothing is uploaded; it all happens in your browser.</p>
+  </header>
+
+  <main class="layout">
+    <section class="steps" aria-label="Steps">
+      <!-- Templates: one tap sets format, look, text and slideshow style -->
+      <div class="card templates-card">
+        <h2>Templates <small class="opt">optional, everything stays editable</small></h2>
+        <div class="templates" id="templates" role="group" aria-label="Templates">
+          <button type="button" data-t="birthday"><span class="t-emoji" aria-hidden="true">🎂</span>Birthday</button>
+          <button type="button" data-t="church"><span class="t-emoji" aria-hidden="true">⛪</span>Church event</button>
+          <button type="button" data-t="throwback"><span class="t-emoji" aria-hidden="true">📼</span>Throwback</button>
+          <button type="button" data-t="party"><span class="t-emoji" aria-hidden="true">🎉</span>Party</button>
+          <button type="button" data-t="memories"><span class="t-emoji" aria-hidden="true">💛</span>Memories</button>
+        </div>
+      </div>
+
+      <!-- 1. Visual -->
+      <div class="card">
+        <h2><span class="n">1</span> Visual</h2>
+        <label class="drop" id="drop-visual">
+          <input type="file" id="in-visual" accept="image/*,video/*" multiple class="sr-only" />
+          <strong>Choose pictures or a video</strong>
+          <span>Pick several pictures for a slideshow, or one video. Or drop them here.</span>
+        </label>
+        <div class="file-row hidden" id="visual-info">
+          <span class="file-kind" id="visual-kind"></span>
+          <span class="file-name" id="visual-name"></span>
+          <button class="link" id="visual-change" type="button">Change</button>
+        </div>
+        <div id="pictures" class="hidden">
+          <ol class="thumbs" id="thumbs" aria-label="Pictures, in the order they will show"></ol>
+          <div class="seg compact" id="seg-timing" role="group" aria-label="When pictures change">
+            <button type="button" data-v="even" aria-pressed="true">Change evenly</button>
+            <button type="button" data-v="beat" aria-pressed="false">Change on the beat ♪</button>
+          </div>
+          <div id="transition-row">
+            <p class="sub row-label">Between pictures</p>
+            <div class="seg compact3" id="seg-transition" role="group" aria-label="Transition between pictures">
+              <button type="button" data-v="fade" aria-pressed="true">Fade</button>
+              <button type="button" data-v="slide" aria-pressed="false">Slide</button>
+              <button type="button" data-v="zoom" aria-pressed="false">Zoom</button>
+            </div>
+          </div>
+          <p class="sub row-label">Each picture</p>
+          <div class="seg compact" id="seg-motion" role="group" aria-label="Motion on each picture">
+            <button type="button" data-v="still" aria-pressed="true">Still</button>
+            <button type="button" data-v="zoom" aria-pressed="false">Gentle zoom</button>
+          </div>
+          <div class="pictures-row">
+            <label class="btn ghost add-more">
+              <input type="file" id="in-more" accept="image/*" multiple class="sr-only" />
+              + Add pictures
+            </label>
+            <span class="times" id="pictures-meta"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Sound -->
+      <div class="card">
+        <h2><span class="n">2</span> Sound</h2>
+        <div id="audio-choose" class="audio-choose">
+          <label class="drop" id="drop-audio">
+            <input type="file" id="in-audio" accept="audio/*,video/*" class="sr-only" />
+            <strong>Choose a song or voice clip</strong>
+            <span>MP3, WAV, M4A… or a video to take the sound from</span>
+          </label>
+          <button id="btn-record" class="btn ghost record-btn" type="button"><span class="mic" aria-hidden="true"></span>Record your voice</button>
+        </div>
+        <div id="recording" class="recording hidden" role="status" aria-live="polite">
+          <span class="rec-dot" aria-hidden="true"></span>
+          <span class="rec-time" id="rec-time">0:00</span>
+          <div class="rec-level" aria-hidden="true"><div id="rec-level"></div></div>
+          <button id="btn-rec-stop" class="btn primary" type="button">Stop</button>
+          <button id="btn-rec-cancel" class="link" type="button">Cancel</button>
+        </div>
+        <div class="file-row hidden" id="audio-info">
+          <span class="file-kind">Sound</span>
+          <span class="file-name" id="audio-name"></span>
+          <button class="link" id="audio-change" type="button">Change</button>
+        </div>
+        <div id="trim" class="hidden">
+          <p class="sub">Drag the handles to pick the part you want. Drag the middle to move it.</p>
+          <div class="wave-wrap" id="wave-wrap">
+            <canvas id="wave"></canvas>
+            <div class="sel" id="sel">
+              <div class="handle l" id="h-start" role="slider" tabindex="0" aria-label="Start of selection"></div>
+              <div class="handle r" id="h-end" role="slider" tabindex="0" aria-label="End of selection"></div>
+            </div>
+            <div class="playhead hidden" id="playhead"></div>
+          </div>
+          <div class="trim-row">
+            <button id="btn-listen" class="btn ghost" type="button">▶ Play selection</button>
+            <span class="times"><span id="t-start">0:00.0</span> – <span id="t-end">0:00.0</span> · <b id="t-len">0s</b></span>
+          </div>
+          <p class="sub row-label">Voice effect</p>
+          <div class="seg effects" id="seg-effect" role="group" aria-label="Voice effect">
+            <button type="button" data-v="none" aria-pressed="true">Normal</button>
+            <button type="button" data-v="deeper" aria-pressed="false">Deeper</button>
+            <button type="button" data-v="chipmunk" aria-pressed="false">Chipmunk</button>
+            <button type="button" data-v="robot" aria-pressed="false">Robot</button>
+            <button type="button" data-v="echo" aria-pressed="false">Echo</button>
+            <button type="button" data-v="radio" aria-pressed="false">Radio</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Format -->
+      <div class="card">
+        <h2><span class="n">3</span> Format</h2>
+        <div class="seg" id="seg-format" role="group" aria-label="Output format">
+          <button type="button" data-v="1:1" aria-pressed="true"><i class="shape s11"></i>Square<small>1:1</small></button>
+          <button type="button" data-v="9:16" aria-pressed="false"><i class="shape s916"></i>Portrait<small>9:16 · Reels / TikTok</small></button>
+          <button type="button" data-v="16:9" aria-pressed="false"><i class="shape s169"></i>Landscape<small>16:9 · YouTube</small></button>
+        </div>
+        <div class="seg compact" id="seg-fit" role="group" aria-label="How the visual fits">
+          <button type="button" data-v="fill" aria-pressed="true">Fill frame (crop edges)</button>
+          <button type="button" data-v="fit" aria-pressed="false">Show everything (add background)</button>
+        </div>
+        <p class="sub look-label">Look</p>
+        <div class="seg looks" id="seg-look" role="group" aria-label="Look (filter)">
+          <button type="button" data-v="none" aria-pressed="true"><i class="swatch sw-none"></i>Original</button>
+          <button type="button" data-v="warm" aria-pressed="false"><i class="swatch sw-warm"></i>Warm</button>
+          <button type="button" data-v="cool" aria-pressed="false"><i class="swatch sw-cool"></i>Cool</button>
+          <button type="button" data-v="bw" aria-pressed="false"><i class="swatch sw-bw"></i>B&amp;W</button>
+          <button type="button" data-v="vintage" aria-pressed="false"><i class="swatch sw-vintage"></i>Vintage</button>
+          <button type="button" data-v="vivid" aria-pressed="false"><i class="swatch sw-vivid"></i>Vivid</button>
+        </div>
+      </div>
+
+      <!-- 4. Text -->
+      <div class="card">
+        <h2><span class="n">4</span> Text <small class="opt">optional</small></h2>
+        <label class="sr-only" for="text-input">Text to show on the video</label>
+        <textarea id="text-input" class="text-input" rows="2" maxlength="120" placeholder="Add a title or message, e.g. Happy birthday Ada!"></textarea>
+        <div class="seg looks" id="seg-text-style" role="group" aria-label="Text style">
+          <button type="button" data-v="bold" aria-pressed="true"><b class="ts ts-bold">Aa</b>Bold</button>
+          <button type="button" data-v="box" aria-pressed="false"><b class="ts ts-box">Aa</b>Box</button>
+          <button type="button" data-v="neon" aria-pressed="false"><b class="ts ts-neon">Aa</b>Neon</button>
+          <button type="button" data-v="classic" aria-pressed="false"><b class="ts ts-classic">Aa</b>Classic</button>
+        </div>
+        <div class="seg compact3" id="seg-text-pos" role="group" aria-label="Text position">
+          <button type="button" data-v="top" aria-pressed="false">Top</button>
+          <button type="button" data-v="middle" aria-pressed="false">Middle</button>
+          <button type="button" data-v="bottom" aria-pressed="true">Bottom</button>
+        </div>
+        <div class="captions">
+          <button id="btn-captions" class="btn ghost" type="button" disabled>✨ Make captions from the voice</button>
+          <p class="sub" id="captions-hint">Add a sound with speech first. Captions are made in your browser: the voice is never uploaded.</p>
+          <div id="captions-progress" class="hidden">
+            <div class="toast-head"><span id="captions-text">Working…</span></div>
+            <div class="bar"><div id="captions-bar"></div></div>
+          </div>
+          <div id="captions-edit" class="hidden">
+            <p class="sub">Check the words, and fix any mistakes:</p>
+            <ol class="caption-lines" id="caption-lines"></ol>
+            <button id="btn-captions-clear" class="link" type="button">Remove captions</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. Original audio (video visuals only) -->
+      <div class="card hidden" id="step-mix">
+        <h2><span class="n">5</span> Original video audio</h2>
+        <div class="seg compact" id="seg-mix" role="group" aria-label="Original audio">
+          <button type="button" data-v="replace" aria-pressed="true">Completely replace with new sound</button>
+          <button type="button" data-v="mix" aria-pressed="false">Keep original video audio (mix)</button>
+        </div>
+        <div id="mix-levels" class="levels hidden">
+          <label>New sound <input type="range" id="vol-new" min="0" max="1" step="0.05" value="0.8" /></label>
+          <label>Original audio <input type="range" id="vol-orig" min="0" max="1" step="0.05" value="0.6" /></label>
+        </div>
+      </div>
+
+      <button id="btn-render" class="btn primary big" type="button" disabled>Create video</button>
+      <p class="hint" id="render-hint">Add a visual and a sound to start.</p>
+    </section>
+
+    <section class="stage" aria-label="Preview">
+      <div class="preview-frame" id="frame" data-format="1:1">
+        <canvas id="preview"></canvas>
+        <div class="empty" id="preview-empty">Your preview appears here</div>
+      </div>
+
+      <div id="result" class="card result hidden">
+        <h2>Your video is ready</h2>
+        <video id="result-video" controls playsinline></video>
+        <div id="convert" class="convert hidden">
+          <p><b>WhatsApp needs MP4.</b> This browser saved the video as WebM, which WhatsApp and many phones won't open. Convert it here: nothing is uploaded.</p>
+          <button id="btn-convert" class="btn primary" type="button">Convert to MP4 for WhatsApp</button>
+          <div id="convert-progress" class="hidden">
+            <div class="toast-head"><span id="convert-text">Converting…</span><button id="btn-convert-cancel" class="link" type="button">Cancel</button></div>
+            <div class="bar"><div id="convert-bar"></div></div>
+          </div>
+        </div>
+        <div class="row">
+          <a id="btn-download" class="btn primary" download>Download</a>
+          <button id="btn-share" class="btn ghost hidden" type="button">Share…</button>
+          <button id="btn-again" class="btn ghost" type="button">Make another</button>
+        </div>
+        <p class="hint" id="result-meta"></p>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite">
+    <div class="toast-head">
+      <span id="toast-text">Processing video… 0%</span>
+      <button id="btn-cancel" class="link" type="button">Cancel</button>
+    </div>
+    <div class="bar"><div id="toast-bar"></div></div>
+    <p class="toast-note">Keep this tab open. The video records in real time.</p>
+  </div>
+
+  <div class="alert hidden" id="alert" role="alert"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
