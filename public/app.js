@@ -3,7 +3,7 @@ import { detectBeats, beatCuts } from './beats.js';
 import { applyEffect } from './effects.js';
 import { captionAt } from './captions.js';
 import { Trimmer, fmt } from './waveform.js';
-import { render, pickMime } from './render.js';
+import { render, pickMime, bitrates, TARGET_BYTES } from './render.js';
 import { openClip, Sequence, seek, totalLength, clipLength, videoElement, thumbnail } from './clips.js';
 import { ClipEditor } from './clipedit.js';
 import { Camera, VOICE } from './camera.js';
@@ -20,6 +20,7 @@ const state = {
   timing: 'even', // slideshow: 'even' or 'beat'
   look: 'none',    // filter: see LOOKS in draw.js
   text: '', textStyle: 'bold', textPos: 'bottom', // optional title or message
+  quality: 'whatsapp', // 'whatsapp' (under 9.5 MB) or 'full'
   transition: 'fade', motion: 'still', // slideshow: between and on each picture
   captions: null,  // { lines: [{start, end, text}], start, end } for the selection they were made from
   voiceover: false, // the sound was recorded over the clips, so it starts with them
@@ -176,10 +177,17 @@ function videoAsClip(v) {
   return { url: v.url, el: v.el, w: v.w, h: v.h, name: v.name, duration, in: 0, out: duration, thumb: c.toDataURL('image/jpeg', 0.7) };
 }
 
-/** Clips usually carry talking, so keep their sound full and any added sound underneath. */
+/** Clips usually carry talking, so keep their sound full and any added sound underneath; and keep vlogs sharp. */
 function clipLevels() {
   $('vol-orig').value = '1';
   $('vol-new').value = '0.35';
+  setQuality('full');
+}
+
+function setQuality(q) {
+  state.quality = q;
+  for (const b of $('seg-quality').querySelectorAll('button[data-v]')) b.setAttribute('aria-pressed', String(b.dataset.v === q));
+  updateReady();
 }
 
 function renderClips() {
@@ -882,6 +890,7 @@ $('templates').addEventListener('click', (e) => {
   updateReady();
 });
 seg('seg-fit', 'fit', drawPreview);
+seg('seg-quality', 'quality', () => updateReady());
 seg('seg-look', 'look', drawPreview);
 // Voice effect: re-process the original sound; the trim selection stays where it is.
 seg('seg-effect', 'effect', () => {
@@ -981,9 +990,14 @@ function updateReady() {
   if (missing.length) { hint.textContent = `Add ${missing.join(' and ')} to start.`; return; }
   const [W, H] = SIZES[state.format];
   const len = isClips ? totalLength(state.visual.items) : trimmer.end - trimmer.start;
+  const bps = bitrates(state.quality, len, W, H);
+  const mb = ((bps.video + bps.audio) * len) / 8 / 1048576;
+  const size = state.quality === 'full' ? `about ${Math.max(1, Math.round(mb))} MB` : 'under 9.5 MB';
   hint.textContent = MIME.startsWith('video/mp4')
-    ? `${W}×${H} · MP4 · ${fmt(len)} · takes about ${Math.ceil(len)}s to create`
-    : `${W}×${H} · ${fmt(len)} · takes about ${Math.ceil(len)}s to create, then you can convert it to MP4 for WhatsApp`;
+    ? `${W}×${H} · MP4 · ${fmt(len)} · ${size} · takes about ${Math.ceil(len)}s to create`
+    : `${W}×${H} · ${fmt(len)} · ${size} · takes about ${Math.ceil(len)}s to create, then you can convert it to MP4 for WhatsApp`;
+  if (state.quality === 'full' && mb * 1048576 > TARGET_BYTES) hint.textContent += '. Too big for WhatsApp Status: choose WhatsApp size for that.';
+  else if (state.quality === 'whatsapp' && len > 60) hint.textContent += '. For a sharper long video, choose Full quality.';
   const pics = state.visual.kind === 'images' ? state.visual.items.length : 0;
   if (pics > 1 && len / pics < 1) {
     hint.textContent += '. Each picture shows for under a second: pick a longer part of the sound, or fewer pictures.';
@@ -1013,6 +1027,7 @@ $('btn-render').onclick = async () => {
       format: state.format, fit: state.fit, mix: state.mix,
       cuts: state.visual.kind === 'images' ? slideCuts() : null,
       look: state.look,
+      quality: state.quality,
       text: textSpec(),
       captions: state.captions ? { ...captionSpec(), lines: state.captions.lines } : null,
       slide: slideOpts(),
@@ -1076,7 +1091,7 @@ $('btn-convert').onclick = async () => {
   try {
     const { toMp4 } = await import('./convert.js');
     const blob = await toMp4(r.blob, {
-      duration: r.duration,
+      duration: r.duration, width: r.width, height: r.height, quality: r.quality,
       signal: ctrl.signal,
       onProgress: setP,
       onStatus: (s) => { $('convert-text').textContent = s; },

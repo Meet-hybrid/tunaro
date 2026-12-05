@@ -16,6 +16,16 @@ export function videoBitrate(seconds) {
   return Math.round(Math.min(5_000_000, Math.max(800_000, total - AUDIO_BPS)));
 }
 
+/**
+ * Bitrates for a video of `seconds` at W×H. 'whatsapp' keeps it under the
+ * WhatsApp Status limit; 'full' is sharp at any length (about 11 Mbit/s for
+ * 1080×1920), for YouTube or keeping, and the file grows with the length.
+ */
+export function bitrates(quality, seconds, W, H) {
+  if (quality === 'full') return { video: Math.round(W * H * 30 * 0.18), audio: 192_000 };
+  return { video: videoBitrate(seconds), audio: AUDIO_BPS };
+}
+
 export function pickMime() {
   if (typeof MediaRecorder === 'undefined') return null;
   const ok = (m) => MediaRecorder.isTypeSupported(m);
@@ -39,6 +49,7 @@ const once = (el, ev) => new Promise((res, rej) => {
  * @param {AudioBuffer|null} o.audio  the added sound; optional for clips, which have their own
  * @param {number} o.start  @param {number} o.end  the part of the added sound to use
  * @param {number} [o.clipVol]  volume of the clips' own sound, 0 to 1
+ * @param {'whatsapp'|'full'} [o.quality]  see bitrates()
  * @param {'1:1'|'9:16'|'16:9'} o.format  @param {'fill'|'fit'} o.fit
  * @param {'replace'|'mix'} o.mix  @param {number} o.newVol  @param {number} o.origVol
  * @param {number[]|null} [o.cuts]  slideshow change times, seconds into the selection
@@ -113,7 +124,9 @@ export async function render(o) {
     ...canvas.captureStream(FPS).getVideoTracks(),
     ...dest.stream.getAudioTracks(),
   ]);
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrate(dur), audioBitsPerSecond: AUDIO_BPS });
+  const quality = o.quality === 'full' ? 'full' : 'whatsapp';
+  const bps = bitrates(quality, dur, W, H);
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bps.video, audioBitsPerSecond: bps.audio });
   const chunks = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
 
@@ -156,7 +169,7 @@ export async function render(o) {
       finished = true;
       cleanup();
       const type = mime.split(';')[0];
-      resolve({ blob: new Blob(chunks, { type }), type, ext: type === 'video/mp4' ? 'mp4' : 'webm', width: W, height: H, duration: dur });
+      resolve({ blob: new Blob(chunks, { type }), type, ext: type === 'video/mp4' ? 'mp4' : 'webm', width: W, height: H, duration: dur, quality });
     };
 
     const finish = () => {

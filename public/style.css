@@ -153,6 +153,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .seg.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
 #seg-mix.compact { margin-top: 0; }
+#seg-quality.compact { margin-top: 0; }
 .seg button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px; border-radius: 10px; border: 1.5px solid var(--line);
   background: var(--surface); font-weight: 600; font-size: 13px; text-align: center; transition: border-color .15s, background .15s; }
 .seg button small { font-weight: 400; color: var(--muted); font-size: 11px; }

@@ -4,7 +4,7 @@
 // downloaded the first time it is needed, then cached by the browser.
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { toBlobURL } from './vendor/ffmpeg-util/index.js';
-import { videoBitrate, AUDIO_BPS } from './render.js';
+import { bitrates } from './render.js';
 
 // The converter runs on one CPU core, so a fast preset matters more than the
 // last few percent of compression; the bitrate cap keeps quality and size even.
@@ -31,10 +31,11 @@ function load(onStatus) {
 
 /**
  * @param {Blob} blob  the WebM recording
- * @param {{ duration: number, onProgress?: (p:number)=>void, onStatus?: (s:string)=>void, signal?: AbortSignal }} o
+ * @param {{ duration: number, width: number, height: number, quality?: 'whatsapp'|'full',
+ *   onProgress?: (p:number)=>void, onStatus?: (s:string)=>void, signal?: AbortSignal }} o
  * @returns {Promise<Blob>} an MP4 video
  */
-export async function toMp4(blob, { duration, onProgress, onStatus, signal } = {}) {
+export async function toMp4(blob, { duration, width, height, quality = 'whatsapp', onProgress, onStatus, signal } = {}) {
   const ff = await load(onStatus);
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 
@@ -49,12 +50,13 @@ export async function toMp4(blob, { duration, onProgress, onStatus, signal } = {
   onStatus?.('Converting to MP4…');
   try {
     await ff.writeFile('in.webm', new Uint8Array(await blob.arrayBuffer()));
-    const vb = videoBitrate(duration); // stays under WhatsApp Status's size limit
+    // Same bitrates as the recording: under WhatsApp Status's size limit, or full quality.
+    const { video: vb, audio: ab } = bitrates(quality, duration, width, height);
     const code = await ff.exec([
       '-i', 'in.webm',
       '-c:v', 'libx264', '-preset', PRESET, '-b:v', String(vb), '-maxrate', String(Math.round(vb * 1.25)),
       '-bufsize', String(vb * 2), '-pix_fmt', 'yuv420p', '-r', '30',
-      '-c:a', 'aac', '-b:a', String(AUDIO_BPS), '-ar', '48000',
+      '-c:a', 'aac', '-b:a', String(ab), '-ar', '48000',
       '-movflags', '+faststart',
       'out.mp4',
     ]);
