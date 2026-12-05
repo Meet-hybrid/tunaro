@@ -1,6 +1,7 @@
 // Real-time render: draw the visual onto a canvas, mix the audio with Web Audio,
 // and record both with MediaRecorder.
-import { SIZES, drawFrame, drawSlideshow, applyLook } from './draw.js';
+import { SIZES, drawFrame, drawSlideshow, applyLook, drawText } from './draw.js';
+import { captionAt } from './captions.js';
 
 const FPS = 30;
 
@@ -40,6 +41,9 @@ const once = (el, ev) => new Promise((res, rej) => {
  * @param {'replace'|'mix'} o.mix  @param {number} o.newVol  @param {number} o.origVol
  * @param {number[]|null} [o.cuts]  slideshow change times, seconds into the selection
  * @param {string} [o.look]  filter name, see LOOKS in draw.js
+ * @param {{text:string, style:string, pos:string}} [o.text]  optional title, see drawText
+ * @param {{transition:string, motion:boolean}} [o.slide]  slideshow transition and gentle zoom
+ * @param {{lines:{start:number,end:number,text:string}[], style:string, pos:string}|null} [o.captions]  timed captions
  * @param {(p:number)=>void} o.onProgress  @param {AbortSignal} o.signal
  */
 export async function render(o) {
@@ -93,9 +97,11 @@ export async function render(o) {
   // Seconds into the selection; stays 0 until recording starts.
   let elapsed = () => 0;
   const draw = () => {
-    if (o.visual.kind === 'images') drawSlideshow(ctx, W, H, o.visual.items, elapsed(), dur, o.fit, o.cuts);
+    if (o.visual.kind === 'images') drawSlideshow(ctx, W, H, o.visual.items, elapsed(), dur, o.fit, o.cuts, o.slide);
     else drawFrame(ctx, W, H, src, o.visual.w, o.visual.h, o.fit);
     applyLook(ctx, W, H, o.look);
+    drawText(ctx, W, H, o.text);
+    if (o.captions) drawText(ctx, W, H, { ...o.captions, text: captionAt(o.captions.lines, elapsed()) });
   };
   draw();
 
