@@ -6,7 +6,7 @@ import { Trimmer, fmt } from './waveform.js';
 import { render, pickMime } from './render.js';
 import { openClip, Sequence, seek, totalLength, clipLength, videoElement, thumbnail } from './clips.js';
 import { ClipEditor } from './clipedit.js';
-import { Camera } from './camera.js';
+import { Camera, VOICE } from './camera.js';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -22,6 +22,7 @@ const state = {
   text: '', textStyle: 'bold', textPos: 'bottom', // optional title or message
   transition: 'fade', motion: 'still', // slideshow: between and on each picture
   captions: null,  // { lines: [{start, end, text}], start, end } for the selection they were made from
+  voiceover: false, // the sound was recorded over the clips, so it starts with them
   beats: null,     // detectBeats() result for the current sound
   rendering: null, // AbortController while recording
   result: null,    // { url, file }
@@ -526,7 +527,7 @@ function showMixStep(isClips) {
   $('seg-mix').classList.toggle('hidden', isClips);
   $('mix-levels').classList.toggle('hidden', !isClips && state.mix !== 'mix');
   $('vol-new-row').classList.toggle('hidden', isClips && !state.audio);
-  $('vol-new-label').textContent = isClips ? 'Added sound' : 'New sound';
+  $('vol-new-label').textContent = isClips ? (state.voiceover ? 'Voiceover' : 'Added sound') : 'New sound';
   $('vol-orig-label').textContent = isClips ? 'Clips’ own sound' : 'Original audio';
 }
 
@@ -625,7 +626,8 @@ function drawPreview(t = null) {
       drawFrame(pctx, preview.width, preview.height, it?.el, it?.w, it?.h, state.fit);
     }
   } else if (v?.kind === 'clips') {
-    const c = clipPlay ? clipPlay.seq.current : v.items[previewIndex] ?? v.items[0];
+    const seq = clipPlay?.seq ?? mic?.seq; // playing, or recording a voiceover
+    const c = seq ? seq.current : v.items[previewIndex] ?? v.items[0];
     drawFrame(pctx, preview.width, preview.height, c?.el, c?.w, c?.h, state.fit);
   } else {
     drawFrame(pctx, preview.width, preview.height, v?.el, v?.w, v?.h, state.fit);
@@ -678,6 +680,7 @@ async function loadAudio(file) {
   }
   if (buffer.duration < 0.5) return showError('That sound is too short (needs at least half a second).');
   stopListening();
+  state.voiceover = false;
   state.audio = state.audioOriginal = buffer;
   state.beats = detectBeats(buffer);
   state.effect = 'none';
@@ -698,19 +701,28 @@ $('audio-change').onclick = () => $('audio-choose').classList.toggle('hidden');
 const MAX_RECORD_SECONDS = 300;
 let mic = null; // { stream, rec, chunks, timer, meter, cancelled }
 
-async function startRecording() {
+/** `over`: record while the clips play, for a voiceover that lines up with them. */
+async function startRecording(over = false) {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     return showError("This browser can't record sound. Try Chrome, Edge, Firefox or Safari.");
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: VOICE });
   } catch (e) {
     return showError(e.name === 'NotAllowedError'
       ? 'Tunaro needs permission to use your microphone. Allow it from the icon in the address bar, then try again.'
       : "Couldn't find a microphone. Check one is connected and not used by another app.");
   }
   stopListening();
+  stopClips();
+  let seq = null;
+  if (over) {
+    // The clips play muted, so the microphone doesn't record their sound a second time.
+    seq = new Sequence(state.visual.items);
+    await seq.prepare();
+    for (const c of state.visual.items) c.el.muted = true;
+  }
   const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
   const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
   const chunks = [];
@@ -730,18 +742,24 @@ async function startRecording() {
     let peak = 0;
     for (const v of data) peak = Math.max(peak, Math.abs(v));
     $('rec-level').style.width = `${Math.min(100, Math.round(Math.sqrt(peak) * 100))}%`;
+    if (mic.seq) {
+      mic.seq.tick();
+      if (mic.seq.done) return stopRecording();
+      drawPreview(mic.seq.elapsed);
+    }
     mic.meter = requestAnimationFrame(meter);
   };
 
   const t0 = performance.now();
-  mic = { stream, rec, chunks, src, cancelled: false };
+  mic = { stream, rec, chunks, src, seq, cancelled: false };
   mic.timer = setInterval(() => {
     const s = (performance.now() - t0) / 1000;
     $('rec-time').textContent = fmt(s).replace(/\.\d$/, '');
-    if (s >= MAX_RECORD_SECONDS) stopRecording();
+    if (s >= (seq ? seq.length + 1 : MAX_RECORD_SECONDS)) stopRecording();
   }, 200);
   rec.onstop = () => finishRecording();
   rec.start(250);
+  if (seq) await seq.start();
   meter();
 
   $('rec-time').textContent = '0:00';
@@ -754,14 +772,16 @@ async function startRecording() {
 function stopRecording(cancel = false) {
   if (!mic) return;
   mic.cancelled = cancel;
+  mic.seq?.stop();
   clearInterval(mic.timer);
   cancelAnimationFrame(mic.meter);
   if (mic.rec.state !== 'inactive') mic.rec.stop();
 }
 
 async function finishRecording() {
-  const { stream, rec, chunks, src, cancelled } = mic;
+  const { stream, rec, chunks, src, seq, cancelled } = mic;
   mic = null;
+  if (seq && state.visual?.kind === 'clips') showClip(previewIndex);
   src.disconnect();
   stream.getTracks().forEach((t) => t.stop()); // turn the microphone off
   $('recording').classList.add('hidden');
@@ -773,12 +793,21 @@ async function finishRecording() {
   }
   const type = (rec.mimeType || chunks[0].type || 'audio/webm').split(';')[0];
   const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-  await loadAudio(new File(chunks, `Voice recording.${ext}`, { type }));
+  await loadAudio(new File(chunks, `${seq ? 'Voiceover' : 'Voice recording'}.${ext}`, { type }));
+  if (seq && state.audio) {
+    // Use all of it from the start, so it stays in step with the clips; the voice leads.
+    state.voiceover = true;
+    trimmer.set(0, state.audio.duration);
+    $('vol-new').value = '1';
+    $('vol-orig').value = '0.2';
+    showMixStep(true);
+  }
   if (!state.audio) $('audio-choose').classList.remove('hidden');
   updateReady();
 }
 
-$('btn-record').onclick = startRecording;
+$('btn-record').onclick = () => startRecording(false);
+$('btn-voiceover').onclick = () => startRecording(true);
 $('btn-rec-stop').onclick = () => stopRecording(false);
 $('btn-rec-cancel').onclick = () => stopRecording(true);
 
@@ -942,6 +971,11 @@ function updateReady() {
   }
   const isClips = state.visual?.kind === 'clips';
   $('sound-opt').classList.toggle('hidden', !isClips);
+  // With clips, the voiceover is the main way to add a voice.
+  $('btn-voiceover').classList.toggle('hidden', !isClips);
+  $('voiceover-hint').classList.toggle('hidden', !isClips);
+  $('btn-record').classList.toggle('hidden', isClips);
+  $('btn-voiceover').disabled = !!mic || !!state.rendering;
   const missing = [!state.visual && 'pictures or a video', !state.audio && !isClips && 'a sound'].filter(Boolean);
   btn.disabled = missing.length > 0 || !!state.rendering || !!mic;
   if (missing.length) { hint.textContent = `Add ${missing.join(' and ')} to start.`; return; }
