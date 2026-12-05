@@ -2,6 +2,7 @@
 // and record both with MediaRecorder.
 import { SIZES, drawFrame, drawSlideshow, applyLook, drawText } from './draw.js';
 import { captionAt } from './captions.js';
+import { Sequence, videoElement, totalLength } from './clips.js';
 
 const FPS = 30;
 
@@ -34,9 +35,10 @@ const once = (el, ev) => new Promise((res, rej) => {
 
 /**
  * @param {object} o
- * @param {{kind:'image'|'video', url:string, el:HTMLImageElement|HTMLVideoElement, w:number, h:number}} o.visual
- * @param {AudioBuffer} o.audio
- * @param {number} o.start  @param {number} o.end
+ * @param {object} o.visual  one video, a slideshow ({kind:'images', items}) or clips ({kind:'clips', items}, see clips.js)
+ * @param {AudioBuffer|null} o.audio  the added sound; optional for clips, which have their own
+ * @param {number} o.start  @param {number} o.end  the part of the added sound to use
+ * @param {number} [o.clipVol]  volume of the clips' own sound, 0 to 1
  * @param {'1:1'|'9:16'|'16:9'} o.format  @param {'fill'|'fit'} o.fit
  * @param {'replace'|'mix'} o.mix  @param {number} o.newVol  @param {number} o.origVol
  * @param {number[]|null} [o.cuts]  slideshow change times, seconds into the selection
@@ -50,7 +52,10 @@ export async function render(o) {
   const mime = pickMime();
   if (!mime) throw new Error('This browser cannot record video. Try Chrome, Edge, Firefox or Safari 16+.');
   const [W, H] = SIZES[o.format];
-  const dur = o.end - o.start;
+  const isClips = o.visual.kind === 'clips';
+  // Clips set the length; otherwise the chosen part of the sound does.
+  const dur = isClips ? totalLength(o.visual.items) : o.end - o.start;
+  const soundLen = o.audio ? Math.min(o.end - o.start, dur) : 0;
 
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
@@ -61,10 +66,28 @@ export async function render(o) {
   const dest = ac.createMediaStreamDestination();
 
   // new sound: the trimmed selection, with a short fade-out so it doesn't click
-  const music = ac.createBufferSource();
-  music.buffer = o.audio;
-  const musicGain = ac.createGain();
-  music.connect(musicGain).connect(dest);
+  let music = null, musicGain = null;
+  if (o.audio) {
+    music = ac.createBufferSource();
+    music.buffer = o.audio;
+    musicGain = ac.createGain();
+    music.connect(musicGain).connect(dest);
+  }
+
+  // clips: each gets its own element, with its sound routed into the recording only
+  let seq = null;
+  if (isClips) {
+    const parts = [];
+    for (const c of o.visual.items) {
+      const el = await videoElement(c.url, { muted: false });
+      const g = ac.createGain();
+      g.gain.value = o.clipVol ?? 1;
+      ac.createMediaElementSource(el).connect(g).connect(dest);
+      parts.push({ el, in: c.in, out: c.out, w: c.w, h: c.h });
+    }
+    seq = new Sequence(parts);
+    await seq.prepare();
+  }
 
   // visual source; videos get their own element so the preview isn't affected
   let src = o.visual.el, vid = null;
@@ -98,6 +121,7 @@ export async function render(o) {
   let elapsed = () => 0;
   const draw = () => {
     if (o.visual.kind === 'images') drawSlideshow(ctx, W, H, o.visual.items, elapsed(), dur, o.fit, o.cuts, o.slide);
+    else if (seq) drawFrame(ctx, W, H, seq.current.el, seq.current.w, seq.current.h, o.fit);
     else drawFrame(ctx, W, H, src, o.visual.w, o.visual.h, o.fit);
     applyLook(ctx, W, H, o.look);
     drawText(ctx, W, H, o.text);
@@ -108,8 +132,9 @@ export async function render(o) {
   let ticker, finished = false;
   const cleanup = () => {
     clearInterval(ticker);
-    try { music.stop(); } catch { /* not started or already stopped */ }
+    try { music?.stop(); } catch { /* not started or already stopped */ }
     vid?.pause();
+    if (seq) { seq.stop(); for (const p of seq.parts) { p.el.removeAttribute('src'); p.el.load(); } }
     if (vid) { vid.removeAttribute('src'); vid.load(); }
     stream.getTracks().forEach((t) => t.stop());
     ac.close();
@@ -134,26 +159,33 @@ export async function render(o) {
       resolve({ blob: new Blob(chunks, { type }), type, ext: type === 'video/mp4' ? 'mp4' : 'webm', width: W, height: H, duration: dur });
     };
 
+    const finish = () => {
+      if (finished) return;
+      o.onProgress?.(1);
+      setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); }, 200);
+    };
+
     const begin = async () => {
       if (vid) { vid.currentTime = 0; await vid.play(); }
+      if (seq) await seq.start();
       rec.start(250);
       const t0 = ac.currentTime + 0.05;
-      const vol = o.mix === 'mix' ? o.newVol : 1;
-      musicGain.gain.setValueAtTime(vol, t0);
-      musicGain.gain.setValueAtTime(vol, t0 + Math.max(0, dur - 0.25));
-      musicGain.gain.linearRampToValueAtTime(0, t0 + dur);
-      music.start(t0, o.start, dur);
-      elapsed = () => Math.min(dur, Math.max(0, ac.currentTime - t0));
+      if (music) {
+        const vol = isClips || o.mix === 'mix' ? o.newVol : 1;
+        musicGain.gain.setValueAtTime(vol, t0);
+        musicGain.gain.setValueAtTime(vol, t0 + Math.max(0, soundLen - 0.25));
+        musicGain.gain.linearRampToValueAtTime(0, t0 + soundLen);
+        music.start(t0, o.start, soundLen);
+      }
+      elapsed = seq ? () => seq.elapsed : () => Math.min(dur, Math.max(0, ac.currentTime - t0));
       // setInterval keeps ticking (slowly) in background tabs, unlike requestAnimationFrame
       ticker = setInterval(() => {
+        seq?.tick();
         draw();
-        o.onProgress?.(Math.min(1, Math.max(0, (ac.currentTime - t0) / dur)));
+        o.onProgress?.(Math.min(1, Math.max(0, elapsed() / dur)));
+        if (seq?.done) { clearInterval(ticker); finish(); }
       }, 1000 / FPS);
-      music.onended = () => {
-        if (finished) return;
-        o.onProgress?.(1);
-        setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); }, 200);
-      };
+      if (music && !seq) music.onended = finish;
     };
     begin().catch((e) => { if (!finished) { finished = true; cleanup(); reject(e); } });
   });

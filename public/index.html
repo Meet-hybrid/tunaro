@@ -31,15 +31,31 @@
       <!-- 1. Visual -->
       <div class="card">
         <h2><span class="n">1</span> Visual</h2>
-        <label class="drop" id="drop-visual">
-          <input type="file" id="in-visual" accept="image/*,video/*" multiple class="sr-only" />
-          <strong>Choose pictures or a video</strong>
-          <span>Pick several pictures for a slideshow, or one video. Or drop them here.</span>
-        </label>
+        <div class="visual-choose" id="visual-choose">
+          <label class="drop" id="drop-visual">
+            <input type="file" id="in-visual" accept="image/*,video/*" multiple class="sr-only" />
+            <strong>Choose pictures or videos</strong>
+            <span>Several pictures make a slideshow; several videos are joined into one. Or drop them here.</span>
+          </label>
+          <button id="btn-film" class="btn ghost record-btn" type="button"><span aria-hidden="true">🎥</span> Film with the camera</button>
+        </div>
         <div class="file-row hidden" id="visual-info">
           <span class="file-kind" id="visual-kind"></span>
           <span class="file-name" id="visual-name"></span>
+          <button class="link" id="visual-join" type="button">+ Join more clips</button>
           <button class="link" id="visual-change" type="button">Change</button>
+        </div>
+        <div id="clips" class="hidden">
+          <ol class="thumbs clip-list" id="clip-list" aria-label="Clips, in the order they play"></ol>
+          <div class="pictures-row">
+            <label class="btn ghost add-more">
+              <input type="file" id="in-more-clips" accept="video/*" multiple class="sr-only" />
+              + Add videos
+            </label>
+            <button id="btn-film-more" class="btn ghost" type="button"><span aria-hidden="true">🎥</span> Film more</button>
+            <button id="btn-play-clips" class="btn ghost" type="button">▶ Play</button>
+          </div>
+          <p class="times clips-meta" id="clips-meta"></p>
         </div>
         <div id="pictures" class="hidden">
           <ol class="thumbs" id="thumbs" aria-label="Pictures, in the order they will show"></ol>
@@ -72,7 +88,7 @@
 
       <!-- 2. Sound -->
       <div class="card">
-        <h2><span class="n">2</span> Sound</h2>
+        <h2><span class="n">2</span> Sound <small class="opt hidden" id="sound-opt">optional: music, or a voice over your clips</small></h2>
         <div id="audio-choose" class="audio-choose">
           <label class="drop" id="drop-audio">
             <input type="file" id="in-audio" accept="audio/*,video/*" class="sr-only" />
@@ -175,14 +191,14 @@
 
       <!-- 5. Original audio (video visuals only) -->
       <div class="card hidden" id="step-mix">
-        <h2><span class="n">5</span> Original video audio</h2>
+        <h2><span class="n">5</span> <span id="mix-title">Original video audio</span></h2>
         <div class="seg compact" id="seg-mix" role="group" aria-label="Original audio">
           <button type="button" data-v="replace" aria-pressed="true">Completely replace with new sound</button>
           <button type="button" data-v="mix" aria-pressed="false">Keep original video audio (mix)</button>
         </div>
         <div id="mix-levels" class="levels hidden">
-          <label>New sound <input type="range" id="vol-new" min="0" max="1" step="0.05" value="0.8" /></label>
-          <label>Original audio <input type="range" id="vol-orig" min="0" max="1" step="0.05" value="0.6" /></label>
+          <label id="vol-new-row"><span id="vol-new-label">New sound</span> <input type="range" id="vol-new" min="0" max="1" step="0.05" value="0.8" /></label>
+          <label><span id="vol-orig-label">Original audio</span> <input type="range" id="vol-orig" min="0" max="1" step="0.05" value="0.6" /></label>
         </div>
       </div>
 
@@ -225,6 +241,20 @@
     <div class="bar"><div id="toast-bar"></div></div>
     <p class="toast-note">Keep this tab open. The video records in real time.</p>
   </div>
+
+  <dialog id="camera" class="camera" aria-label="Camera">
+    <video id="cam-view" autoplay muted playsinline></video>
+    <div class="cam-top">
+      <span class="cam-chip" id="cam-size"></span>
+      <span class="cam-chip hidden" id="cam-time"><span class="rec-dot" aria-hidden="true"></span><span id="cam-clock">0:00</span></span>
+      <span class="cam-chip" id="cam-takes"></span>
+    </div>
+    <div class="cam-bar">
+      <button id="cam-flip" class="cam-btn" type="button" aria-label="Switch between front and back camera">⟲</button>
+      <button id="cam-rec" class="cam-rec" type="button" aria-label="Start recording"><span></span></button>
+      <button id="cam-done" class="cam-btn done" type="button">Done</button>
+    </div>
+  </dialog>
 
   <div class="alert hidden" id="alert" role="alert"></div>
 

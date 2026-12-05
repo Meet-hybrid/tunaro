@@ -4,10 +4,12 @@ import { applyEffect } from './effects.js';
 import { captionAt } from './captions.js';
 import { Trimmer, fmt } from './waveform.js';
 import { render, pickMime } from './render.js';
+import { openClip, Sequence, seek, totalLength, clipLength } from './clips.js';
+import { Camera } from './camera.js';
 
 const $ = (id) => document.getElementById(id);
 const state = {
-  visual: null,   // { kind, url, el, w, h, name }
+  visual: null,   // one video, a slideshow or clips: see section 1
   audio: null,    // AudioBuffer used for preview and export (with any voice effect)
   audioOriginal: null, // the sound as loaded, so effects can be changed or removed
   effect: 'none',
@@ -63,9 +65,11 @@ const waitFor = (el, ok) => new Promise((res, rej) => {
 });
 
 // ------------------------------------------------------------ 1. visual
-// state.visual is either one video { kind: 'video', url, el, w, h, name }
-// or a slideshow { kind: 'images', items: [{ url, el, w, h, name }] }.
+// state.visual is one video { kind: 'video', url, el, w, h, name }, a slideshow
+// { kind: 'images', items: [{ url, el, w, h, name }] }, or clips joined one after
+// another { kind: 'clips', items: [clip] } (see clips.js; filmed takes are clips too).
 const MAX_PICTURES = 30;
+const MAX_CLIPS = 20;
 let previewIndex = 0; // which picture the preview shows while not playing
 
 async function openImage(file) {
@@ -84,7 +88,7 @@ async function openImage(file) {
 function releaseVisual(v) {
   if (!v) return;
   if (v.kind === 'video') { v.el.pause(); URL.revokeObjectURL(v.url); }
-  else for (const it of v.items) URL.revokeObjectURL(it.url);
+  else for (const it of v.items) { it.el.pause?.(); URL.revokeObjectURL(it.url); }
 }
 
 /** Load chosen files. `append` adds pictures to the current slideshow. */
@@ -93,9 +97,12 @@ async function loadVisuals(fileList, { append = false } = {}) {
   const videos = files.filter((f) => f.type.startsWith('video/'));
   const images = files.filter((f) => f.type.startsWith('image/'));
   if (!videos.length && !images.length) return showError('Please choose pictures or a video file.');
-  if (videos.length && (images.length || videos.length > 1 || append)) {
-    return showError('Choose one video, or one or more pictures. Videos and pictures can’t be mixed yet.');
+  const kind = state.visual?.kind;
+  if ((videos.length && images.length) || (append && videos.length && kind === 'images') || (append && images.length && kind !== 'images')) {
+    return showError('Pictures and video clips can’t be mixed yet. Use pictures, or videos.');
   }
+  // Several videos, or more videos added to one, are joined as clips.
+  if (videos.length > 1 || (videos.length && append)) return addClips(videos);
 
   if (videos.length) {
     const file = videos[0];
@@ -129,20 +136,180 @@ async function loadVisuals(fileList, { append = false } = {}) {
   showVisual();
 }
 
+/** Adds videos (chosen or filmed) to the end of the clips; one plain video becomes the first clip. */
+async function addClips(files) {
+  stopClips();
+  let keep = [];
+  if (state.visual?.kind === 'clips') keep = state.visual.items;
+  else if (state.visual?.kind === 'video') keep = [videoAsClip(state.visual)];
+  const room = MAX_CLIPS - keep.length;
+  if (room <= 0) return showError(`You can join up to ${MAX_CLIPS} clips.`);
+  const opened = [];
+  for (const f of files.slice(0, room)) { const c = await openClip(f); if (c) opened.push(c); }
+  const failed = Math.min(files.length, room) - opened.length;
+  if (!opened.length) return showError("Couldn't open that video. Try an MP4 or WebM.");
+  if (!keep.length) releaseVisual(state.visual);
+  const first = !keep.length || state.visual?.kind !== 'clips';
+  state.visual = { kind: 'clips', items: [...keep, ...opened] };
+  previewIndex = keep.length;
+  if (first) clipLevels();
+  if (failed > 0) showError(`${failed} video${failed > 1 ? 's' : ''} couldn't be opened and ${failed > 1 ? 'were' : 'was'} skipped.`);
+  else if (files.length > room) showError(`Only the first ${room} were added: you can join up to ${MAX_CLIPS} clips.`);
+  showVisual();
+}
+
+/** The single video already loaded, as a clip, so more can be joined after it. */
+function videoAsClip(v) {
+  v.el.pause();
+  v.el.loop = false;
+  const duration = Number.isFinite(v.el.duration) ? v.el.duration : 0;
+  const c = document.createElement('canvas');
+  const k = 240 / Math.max(v.w, v.h);
+  c.width = Math.round(v.w * k); c.height = Math.round(v.h * k);
+  c.getContext('2d').drawImage(v.el, 0, 0, c.width, c.height);
+  return { url: v.url, el: v.el, w: v.w, h: v.h, name: v.name, duration, in: 0, out: duration, thumb: c.toDataURL('image/jpeg', 0.7) };
+}
+
+/** Clips usually carry talking, so keep their sound full and any added sound underneath. */
+function clipLevels() {
+  $('vol-orig').value = '1';
+  $('vol-new').value = '0.35';
+}
+
+function renderClips() {
+  const { items } = state.visual;
+  previewIndex = Math.min(previewIndex, items.length - 1);
+  $('clip-list').replaceChildren(...items.map((c, i) => {
+    const li = document.createElement('li');
+    li.className = `thumb${i === previewIndex ? ' current' : ''}`;
+    const img = document.createElement('img');
+    img.src = c.thumb;
+    img.alt = `Clip ${i + 1}: ${c.name}`;
+    img.title = 'Show in the preview';
+    img.onclick = () => showClip(i);
+    const order = document.createElement('span');
+    order.className = 'order';
+    order.textContent = String(i + 1);
+    const len = document.createElement('span');
+    len.className = 'len';
+    len.textContent = fmt(clipLength(c)).replace(/\.\d$/, '');
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+    const btn = (label, text, disabled, onclick, cls = '') => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = text; b.disabled = disabled; b.className = cls;
+      b.setAttribute('aria-label', label); b.title = label;
+      b.onclick = onclick;
+      return b;
+    };
+    tools.append(
+      btn(`Move clip ${i + 1} earlier`, '◀', i === 0, () => moveClip(i, -1)),
+      btn(`Remove clip ${i + 1}`, '✕', false, () => removeClip(i), 'remove'),
+      btn(`Move clip ${i + 1} later`, '▶', i === items.length - 1, () => moveClip(i, 1)),
+    );
+    li.append(img, order, len, tools);
+    return li;
+  }));
+  const n = items.length, total = totalLength(items);
+  $('clips-meta').textContent = `${n} clip${n > 1 ? 's' : ''} · ${fmt(total).replace(/\.\d$/, '')} in total`;
+}
+
+async function showClip(i) {
+  stopClips();
+  previewIndex = i;
+  renderClips();
+  const c = state.visual.items[i];
+  await seek(c.el, c.in);
+  drawPreview();
+}
+
+function moveClip(i, step) {
+  stopClips();
+  const items = state.visual.items;
+  const j = i + step;
+  if (j < 0 || j >= items.length) return;
+  [items[i], items[j]] = [items[j], items[i]];
+  previewIndex = j;
+  renderClips();
+  drawPreview();
+  updateReady();
+}
+
+function removeClip(i) {
+  stopClips();
+  const items = state.visual.items;
+  items[i].el.pause();
+  URL.revokeObjectURL(items[i].url);
+  items.splice(i, 1);
+  if (previewIndex >= i && previewIndex > 0) previewIndex -= 1;
+  if (!items.length) state.visual = null;
+  showVisual();
+}
+
+// Playing the clips in the preview, with their own sound and any added sound.
+let clipPlay = null; // { seq, src, raf }
+async function playClips() {
+  if (clipPlay) return stopClips();
+  stopListening();
+  const items = state.visual.items;
+  const seq = new Sequence(items);
+  clipPlay = { seq, src: null };
+  $('btn-play-clips').textContent = '■ Stop';
+  await seq.prepare();
+  if (clipPlay?.seq !== seq) return;
+  for (const c of items) { c.el.muted = false; c.el.volume = Number($('vol-orig').value); }
+  await seq.start();
+  if (state.audio) {
+    const ac = getAC();
+    await ac.resume();
+    const src = ac.createBufferSource();
+    const g = ac.createGain();
+    g.gain.value = Number($('vol-new').value);
+    src.buffer = state.audio;
+    src.connect(g).connect(ac.destination);
+    src.start(0, trimmer.start, Math.min(trimmer.end - trimmer.start, seq.length));
+    clipPlay.src = src;
+  }
+  const tick = () => {
+    if (clipPlay?.seq !== seq) return;
+    seq.tick();
+    if (seq.done) return stopClips();
+    drawPreview(seq.elapsed);
+    clipPlay.raf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+function stopClips() {
+  if (!clipPlay) return;
+  const { seq, src, raf } = clipPlay;
+  clipPlay = null;
+  cancelAnimationFrame(raf);
+  seq.stop();
+  try { src?.stop(); } catch { /* already ended */ }
+  for (const c of seq.parts) c.el.muted = true;
+  $('btn-play-clips').textContent = '▶ Play';
+  if (state.visual?.kind === 'clips') showClip(previewIndex);
+}
+
 function showVisual() {
   const v = state.visual;
   const isVideo = v?.kind === 'video';
   const isImages = v?.kind === 'images' && v.items.length > 0;
-  $('drop-visual').classList.toggle('hidden', isVideo || isImages);
+  const isClips = v?.kind === 'clips' && v.items.length > 0;
+  $('visual-choose').classList.toggle('hidden', isVideo || isImages || isClips);
   $('visual-info').classList.toggle('hidden', !isVideo);
   $('pictures').classList.toggle('hidden', !isImages);
-  $('step-mix').classList.toggle('hidden', !isVideo);
-  $('preview-empty').classList.toggle('hidden', isVideo || isImages);
+  $('clips').classList.toggle('hidden', !isClips);
+  $('step-mix').classList.toggle('hidden', !isVideo && !isClips);
+  $('preview-empty').classList.toggle('hidden', isVideo || isImages || isClips);
+  showMixStep(isClips);
   if (isVideo) {
     $('visual-kind').textContent = 'Video';
     $('visual-name').textContent = v.name;
   }
   if (isImages) renderThumbs();
+  else if (isClips) renderClips();
   else if (!isVideo) state.visual = null;
   drawPreview();
   if (isVideo) previewLoop();
@@ -230,6 +397,93 @@ function updatePicturesMeta() {
 
 bindDrop('drop-visual', 'in-visual', (files) => loadVisuals(files));
 $('visual-change').onclick = () => $('in-visual').click();
+$('visual-join').onclick = () => $('in-more-clips').click();
+$('in-more-clips').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) loadVisuals(files, { append: true });
+});
+$('btn-play-clips').onclick = playClips;
+
+/** Step 5: one video chooses replace or mix; clips always keep their sound, with a level for each. */
+function showMixStep(isClips) {
+  $('mix-title').textContent = isClips ? 'Sound levels' : 'Original video audio';
+  $('seg-mix').classList.toggle('hidden', isClips);
+  $('mix-levels').classList.toggle('hidden', !isClips && state.mix !== 'mix');
+  $('vol-new-row').classList.toggle('hidden', isClips && !state.audio);
+  $('vol-new-label').textContent = isClips ? 'Added sound' : 'New sound';
+  $('vol-orig-label').textContent = isClips ? 'Clips’ own sound' : 'Original audio';
+}
+
+// ------------------------------------------------------------ 1b. film with the camera
+let cam = null, camTimer = null, takes = 0;
+async function openCamera() {
+  if (!Camera.supported()) return showError("This browser can't use the camera. Try Chrome, Edge, Firefox or Safari.");
+  if (state.visual?.kind === 'images') return showError('Pictures and video clips can’t be mixed yet. Remove the pictures first to film clips.');
+  stopClips();
+  stopListening();
+  cam = new Camera($('cam-view'));
+  takes = 0;
+  $('cam-takes').textContent = '';
+  $('camera').showModal();
+  try {
+    await cam.open();
+    $('cam-size').textContent = cam.size;
+  } catch (e) {
+    closeCamera();
+    showError(e.name === 'NotAllowedError'
+      ? 'Tunaro needs permission to use your camera and microphone. Allow them from the icon in the address bar, then try again.'
+      : "Couldn't start the camera. Check it isn't being used by another app.");
+  }
+}
+
+async function toggleTake() {
+  if (!cam?.stream) return;
+  const btn = $('cam-rec');
+  if (!cam.recording) {
+    cam.start();
+    btn.classList.add('on');
+    btn.setAttribute('aria-label', 'Stop recording');
+    $('cam-flip').disabled = true;
+    const t0 = performance.now();
+    $('cam-clock').textContent = '0:00';
+    $('cam-time').classList.remove('hidden');
+    camTimer = setInterval(() => { $('cam-clock').textContent = fmt((performance.now() - t0) / 1000).replace(/\.\d$/, ''); }, 250);
+    return;
+  }
+  await endTake();
+}
+
+/** Stops the current take and adds it to the clips. */
+async function endTake() {
+  clearInterval(camTimer);
+  $('cam-time').classList.add('hidden');
+  $('cam-rec').classList.remove('on');
+  $('cam-rec').setAttribute('aria-label', 'Start recording');
+  $('cam-flip').disabled = false;
+  const file = await cam.stop(`Clip ${(state.visual?.kind === 'clips' ? state.visual.items.length : 0) + 1}`);
+  if (!file) return;
+  takes += 1;
+  $('cam-takes').textContent = `${takes} clip${takes > 1 ? 's' : ''} added`;
+  await addClips([file]);
+}
+
+async function closeCamera() {
+  if (cam?.recording) await endTake();
+  clearInterval(camTimer);
+  cam?.close();
+  cam = null;
+  if ($('camera').open) $('camera').close();
+}
+
+$('btn-film').onclick = openCamera;
+$('btn-film-more').onclick = openCamera;
+$('cam-rec').onclick = toggleTake;
+$('cam-flip').onclick = async () => {
+  try { await cam?.flip(); $('cam-size').textContent = cam.size; } catch { showError('This device has only one camera.'); }
+};
+$('cam-done').onclick = closeCamera;
+$('camera').addEventListener('cancel', (e) => { e.preventDefault(); closeCamera(); });
 $('in-more').addEventListener('change', (e) => {
   const files = [...e.target.files];
   e.target.value = '';
@@ -255,6 +509,9 @@ function drawPreview(t = null) {
       const it = v.items[previewIndex] ?? v.items[0];
       drawFrame(pctx, preview.width, preview.height, it?.el, it?.w, it?.h, state.fit);
     }
+  } else if (v?.kind === 'clips') {
+    const c = clipPlay ? clipPlay.seq.current : v.items[previewIndex] ?? v.items[0];
+    drawFrame(pctx, preview.width, preview.height, c?.el, c?.w, c?.h, state.fit);
   } else {
     drawFrame(pctx, preview.width, preview.height, v?.el, v?.w, v?.h, state.fit);
   }
@@ -316,6 +573,7 @@ async function loadAudio(file) {
   $('trim').classList.remove('hidden');
   clearCaptions();
   trimmer.load(buffer);
+  showMixStep(state.visual?.kind === 'clips');
 }
 bindDrop('drop-audio', 'in-audio', (files) => loadAudio(files[0]));
 // Change: offer both ways again (a file or a new recording); the current sound stays until replaced.
@@ -552,7 +810,7 @@ $('btn-captions').onclick = async () => {
 };
 $('btn-captions-clear').onclick = clearCaptions;
 seg('seg-timing', 'timing', () => { updatePicturesMeta(); drawPreview(); });
-seg('seg-mix', 'mix', () => $('mix-levels').classList.toggle('hidden', state.mix !== 'mix'));
+seg('seg-mix', 'mix', () => showMixStep(false));
 
 // ------------------------------------------------------------ render
 const MIME = pickMime();
@@ -567,11 +825,13 @@ function updateReady() {
     hint.textContent = "This browser can't record video. Try Chrome, Edge, Firefox or Safari 16+.";
     return;
   }
-  const missing = [!state.visual && 'pictures or a video', !state.audio && 'a sound'].filter(Boolean);
+  const isClips = state.visual?.kind === 'clips';
+  $('sound-opt').classList.toggle('hidden', !isClips);
+  const missing = [!state.visual && 'pictures or a video', !state.audio && !isClips && 'a sound'].filter(Boolean);
   btn.disabled = missing.length > 0 || !!state.rendering || !!mic;
   if (missing.length) { hint.textContent = `Add ${missing.join(' and ')} to start.`; return; }
   const [W, H] = SIZES[state.format];
-  const len = trimmer.end - trimmer.start;
+  const len = isClips ? totalLength(state.visual.items) : trimmer.end - trimmer.start;
   hint.textContent = MIME.startsWith('video/mp4')
     ? `${W}×${H} · MP4 · ${fmt(len)} · takes about ${Math.ceil(len)}s to create`
     : `${W}×${H} · ${fmt(len)} · takes about ${Math.ceil(len)}s to create, then you can convert it to MP4 for WhatsApp`;
@@ -591,6 +851,7 @@ const warnLeave = (e) => { e.preventDefault(); e.returnValue = ''; };
 
 $('btn-render').onclick = async () => {
   stopListening();
+  stopClips();
   const ctrl = new AbortController();
   state.rendering = ctrl;
   updateReady();
@@ -606,7 +867,7 @@ $('btn-render').onclick = async () => {
       text: textSpec(),
       captions: state.captions ? { ...captionSpec(), lines: state.captions.lines } : null,
       slide: slideOpts(),
-      newVol: Number($('vol-new').value), origVol: Number($('vol-orig').value),
+      newVol: Number($('vol-new').value), origVol: Number($('vol-orig').value), clipVol: Number($('vol-orig').value),
       onProgress: setProgress, signal: ctrl.signal,
     });
     showResult(r);
