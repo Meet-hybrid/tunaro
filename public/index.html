@@ -118,6 +118,7 @@
           <button id="btn-voiceover" class="btn primary record-btn hidden" type="button"><span class="mic" aria-hidden="true"></span>Record a voiceover while your clips play</button>
           <p class="sub hidden" id="voiceover-hint">Your clips play in the preview, silently, while you talk. Stop any time; it stops by itself at the end.</p>
           <button id="btn-record" class="btn ghost record-btn" type="button"><span class="mic" aria-hidden="true"></span>Record your voice</button>
+          <label class="switch"><input type="checkbox" class="denoise-toggle" id="denoise-voice" /> <span>Strong noise removal <small>an AI filter for wind, traffic, fans and generators; downloads once (about 220 KB)</small></span></label>
         </div>
         <div id="recording" class="recording hidden" role="status" aria-live="polite">
           <span class="rec-dot" aria-hidden="true"></span>
@@ -276,6 +277,7 @@
       <span class="cam-chip hidden" id="cam-time"><span class="rec-dot" aria-hidden="true"></span><span id="cam-clock">0:00</span></span>
       <span class="cam-chip" id="cam-takes"></span>
     </div>
+    <label class="cam-chip cam-denoise"><input type="checkbox" class="denoise-toggle" id="denoise-cam" /> Strong noise removal</label>
     <div class="cam-bar">
       <button id="cam-flip" class="cam-btn" type="button" aria-label="Switch between front and back camera">⟲</button>
       <button id="cam-rec" class="cam-rec" type="button" aria-label="Start recording"><span></span></button>

@@ -7,6 +7,7 @@ import { render, pickMime, bitrates, TARGET_BYTES } from './render.js';
 import { openClip, Sequence, seek, totalLength, clipLength, videoElement, thumbnail } from './clips.js';
 import { ClipEditor } from './clipedit.js';
 import { Camera, VOICE } from './camera.js';
+import { cleanStream, denoiseOn, setDenoise } from './denoise.js';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -551,7 +552,8 @@ async function openCamera() {
   $('cam-takes').textContent = '';
   $('camera').showModal();
   try {
-    await cam.open();
+    cam.denoise = denoiseOn();
+    if (!(await cam.open())) denoiseFailed();
     $('cam-size').textContent = cam.size;
   } catch (e) {
     closeCamera();
@@ -604,8 +606,24 @@ $('btn-film').onclick = openCamera;
 $('btn-film-more').onclick = openCamera;
 $('cam-rec').onclick = toggleTake;
 $('cam-flip').onclick = async () => {
-  try { await cam?.flip(); $('cam-size').textContent = cam.size; } catch { showError('This device has only one camera.'); }
+  try { if (!(await cam?.flip())) denoiseFailed(); $('cam-size').textContent = cam.size; } catch { showError('This device has only one camera.'); }
 };
+
+// Strong noise removal: one choice for the camera and the microphone, remembered on this device.
+function showDenoise() { for (const box of document.querySelectorAll('.denoise-toggle')) box.checked = denoiseOn(); }
+function denoiseFailed() {
+  setDenoise(false);
+  showDenoise();
+  showError('Strong noise removal couldn’t load (check your internet connection). Recording with the browser’s own noise suppression instead.');
+}
+for (const box of document.querySelectorAll('.denoise-toggle')) {
+  box.addEventListener('change', async () => {
+    setDenoise(box.checked);
+    showDenoise();
+    if (cam?.stream && !cam.recording && !(await cam.setDenoise(box.checked))) denoiseFailed();
+  });
+}
+showDenoise();
 $('cam-done').onclick = closeCamera;
 $('camera').addEventListener('cancel', (e) => { e.preventDefault(); closeCamera(); });
 $('in-more').addEventListener('change', (e) => {
@@ -724,6 +742,13 @@ async function startRecording(over = false) {
   }
   stopListening();
   stopClips();
+  // Strong noise removal: record the cleaned sound; the raw microphone is stopped afterwards.
+  let clean = null;
+  if (denoiseOn()) {
+    try { clean = await cleanStream(stream); } catch { denoiseFailed(); }
+  }
+  const raw = stream;
+  if (clean) stream = clean.stream;
   let seq = null;
   if (over) {
     // The clips play muted, so the microphone doesn't record their sound a second time.
@@ -759,7 +784,7 @@ async function startRecording(over = false) {
   };
 
   const t0 = performance.now();
-  mic = { stream, rec, chunks, src, seq, cancelled: false };
+  mic = { stream, raw, clean, rec, chunks, src, seq, cancelled: false };
   mic.timer = setInterval(() => {
     const s = (performance.now() - t0) / 1000;
     $('rec-time').textContent = fmt(s).replace(/\.\d$/, '');
@@ -787,8 +812,10 @@ function stopRecording(cancel = false) {
 }
 
 async function finishRecording() {
-  const { stream, rec, chunks, src, seq, cancelled } = mic;
+  const { stream, raw, clean, rec, chunks, src, seq, cancelled } = mic;
   mic = null;
+  clean?.close();
+  raw.getTracks().forEach((t) => t.stop());
   if (seq && state.visual?.kind === 'clips') showClip(previewIndex);
   src.disconnect();
   stream.getTracks().forEach((t) => t.stop()); // turn the microphone off

@@ -1,4 +1,5 @@
 // Filming with the phone or laptop camera. Each recording becomes a video file.
+import { cleanStream } from './denoise.js';
 
 /** Clear sound by default: the browser's own noise suppression, echo cancellation and level control. */
 export const VOICE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
@@ -26,6 +27,8 @@ export class Camera {
     this.facing = 'user';   // 'user' = front camera, 'environment' = back camera
     this.rec = null;
     this.chunks = [];
+    this.clean = null;      // strong noise removal, when on: { stream, close }
+    this.denoise = false;
     this.mime = pickCameraMime();
   }
 
@@ -33,7 +36,10 @@ export class Camera {
     return !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
   }
 
-  /** Turns the camera on. Throws the browser's error (NotAllowedError, NotFoundError…). */
+  /**
+   * Turns the camera on. Throws the browser's error (NotAllowedError, NotFoundError…).
+   * Returns false if strong noise removal was wanted but couldn't load.
+   */
   async open(facing = this.facing) {
     this.close();
     this.facing = facing;
@@ -44,6 +50,21 @@ export class Camera {
     this.view.srcObject = this.stream;
     this.view.classList.toggle('mirror', facing === 'user');
     await this.view.play().catch(() => {});
+    return this.setDenoise(this.denoise);
+  }
+
+  /** Strong noise removal on or off for the next take. Returns false if it couldn't load. */
+  async setDenoise(on) {
+    this.denoise = on;
+    this.clean?.close();
+    this.clean = null;
+    if (!on || !this.stream) return true;
+    try {
+      this.clean = await cleanStream(this.stream);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** What the camera actually gives, e.g. "1920×1080". */
@@ -60,7 +81,7 @@ export class Camera {
 
   start() {
     this.chunks = [];
-    this.rec = new MediaRecorder(this.stream, {
+    this.rec = new MediaRecorder(this.clean?.stream ?? this.stream, {
       ...(this.mime ? { mimeType: this.mime } : {}),
       videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS,
     });
@@ -85,6 +106,8 @@ export class Camera {
 
   close() {
     if (this.rec && this.rec.state !== 'inactive') this.rec.stop();
+    this.clean?.close();
+    this.clean = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.view.srcObject = null;

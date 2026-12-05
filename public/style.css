@@ -122,6 +122,13 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .cam-rec span { width: 58px; height: 58px; border-radius: 50%; background: var(--danger); transition: width .15s, height .15s, border-radius .15s; }
 .cam-rec.on span { width: 30px; height: 30px; border-radius: 7px; }
 
+/* noise removal switch */
+.switch { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.switch input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.switch small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.cam-denoise { position: absolute; left: 50%; transform: translateX(-50%); bottom: 132px; cursor: pointer; gap: 8px; }
+.cam-denoise input { width: 16px; height: 16px; margin: 0; accent-color: #fff; }
+
 /* voice recording */
 .audio-choose { display: grid; gap: 8px; }
 .record-btn { width: 100%; }
