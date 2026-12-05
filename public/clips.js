@@ -60,7 +60,8 @@ export async function openClip(file) {
   }
 }
 
-function thumbnail(el, w, h) {
+/** A small picture of the frame the element is showing. */
+export function thumbnail(el, w, h) {
   const c = document.createElement('canvas');
   const k = 240 / Math.max(w, h);
   c.width = Math.round(w * k); c.height = Math.round(h * k);

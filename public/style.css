@@ -98,6 +98,14 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .clips-meta { margin: 8px 0 0; }
 #visual-info .link + .link { margin-left: 4px; }
 
+.clip-edit { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.clip-edit .row-label { margin-top: 0; }
+.strip-wrap { position: relative; height: 64px; border-radius: 10px; background: var(--surface-2); touch-action: none; user-select: none; overflow: hidden; cursor: pointer; }
+.strip { position: absolute; inset: 0; background-size: 100% 100%; background-repeat: no-repeat; }
+.strip-wrap .sel { background: transparent; box-shadow: 0 0 0 999px rgba(0,0,0,.35); cursor: pointer; }
+.strip-wrap .playhead { width: 3px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.clip-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+
 /* camera */
 .camera { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
 .camera::backdrop { background: #000; }

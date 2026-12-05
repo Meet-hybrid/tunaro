@@ -4,7 +4,8 @@ import { applyEffect } from './effects.js';
 import { captionAt } from './captions.js';
 import { Trimmer, fmt } from './waveform.js';
 import { render, pickMime } from './render.js';
-import { openClip, Sequence, seek, totalLength, clipLength } from './clips.js';
+import { openClip, Sequence, seek, totalLength, clipLength, videoElement, thumbnail } from './clips.js';
+import { ClipEditor } from './clipedit.js';
 import { Camera } from './camera.js';
 
 const $ = (id) => document.getElementById(id);
@@ -88,7 +89,8 @@ async function openImage(file) {
 function releaseVisual(v) {
   if (!v) return;
   if (v.kind === 'video') { v.el.pause(); URL.revokeObjectURL(v.url); }
-  else for (const it of v.items) { it.el.pause?.(); URL.revokeObjectURL(it.url); }
+  else if (v.kind === 'clips') { for (const it of v.items) it.el.pause(); for (const u of v.urls) URL.revokeObjectURL(u); }
+  else for (const it of v.items) URL.revokeObjectURL(it.url);
 }
 
 /** Load chosen files. `append` adds pictures to the current slideshow. */
@@ -150,7 +152,10 @@ async function addClips(files) {
   if (!opened.length) return showError("Couldn't open that video. Try an MP4 or WebM.");
   if (!keep.length) releaseVisual(state.visual);
   const first = !keep.length || state.visual?.kind !== 'clips';
-  state.visual = { kind: 'clips', items: [...keep, ...opened] };
+  if (first) history.length = 0; else saveUndo();
+  const urls = first ? new Set(keep.map((c) => c.url)) : state.visual.urls;
+  for (const c of opened) urls.add(c.url);
+  state.visual = { kind: 'clips', items: [...keep, ...opened], urls };
   previewIndex = keep.length;
   if (first) clipLevels();
   if (failed > 0) showError(`${failed} video${failed > 1 ? 's' : ''} couldn't be opened and ${failed > 1 ? 'were' : 'was'} skipped.`);
@@ -212,13 +217,105 @@ function renderClips() {
   }));
   const n = items.length, total = totalLength(items);
   $('clips-meta').textContent = `${n} clip${n > 1 ? 's' : ''} · ${fmt(total).replace(/\.\d$/, '')} in total`;
+  $('clip-edit-title').textContent = `Clip ${previewIndex + 1} of ${n}`;
+  $('btn-undo').disabled = !history.length;
+  if (editor.clip !== items[previewIndex]) editor.load(items[previewIndex]);
 }
+
+// Undo: every change to the clips saves the list as it was.
+const history = [];
+function saveUndo() {
+  history.push({ items: state.visual.items.map((c) => ({ ...c })), index: previewIndex });
+  if (history.length > 50) history.shift();
+  $('btn-undo').disabled = false;
+}
+function undo() {
+  const last = history.pop();
+  if (!last || state.visual?.kind !== 'clips') return;
+  stopClips();
+  state.visual.items = last.items;
+  previewIndex = last.index;
+  editor.clip = null; // reload, the clip's start and end may have changed
+  renderClips();
+  showClip(previewIndex);
+  updateReady();
+}
+$('btn-undo').onclick = undo;
+
+// Trimming and cutting the selected clip.
+let scrubbing = false, scrubTo = null;
+async function scrub(t) {
+  // Seek the preview to `t`; while a seek is running, remember only the latest request.
+  scrubTo = t;
+  if (scrubbing) return;
+  scrubbing = true;
+  while (scrubTo != null) {
+    const want = scrubTo;
+    scrubTo = null;
+    const c = state.visual?.items?.[previewIndex];
+    if (!c) break;
+    await seek(c.el, want);
+    drawPreview();
+  }
+  scrubbing = false;
+}
+const editor = new ClipEditor({
+  wrap: $('strip-wrap'), strip: $('strip'), sel: $('clip-sel'), hStart: $('c-start'), hEnd: $('c-end'),
+  head: $('clip-head'), times: $('clip-times'),
+  onBegin: () => { stopClips(); saveUndo(); },
+  onChange: () => { renderClips(); updateReady(); },
+  onScrub: (t) => { stopClips(); scrub(t); },
+});
+
+async function cutHere() {
+  stopClips();
+  const t = editor.cutPoint;
+  if (t == null) return showError('Tap the strip to pick a moment inside the clip, then press Cut here.');
+  const items = state.visual.items;
+  const i = previewIndex, c = items[i];
+  saveUndo();
+  const second = { ...c, in: t, el: await videoElement(c.url) };
+  await seek(second.el, t);
+  second.thumb = thumbnail(second.el, c.w, c.h);
+  items.splice(i, 1, { ...c, out: t }, second);
+  previewIndex = i + 1; // carry on from the second part: cut again, or remove it with ✕
+  renderClips();
+  showClip(previewIndex);
+  updateReady();
+}
+$('btn-cut').onclick = cutHere;
+
+// Playing just the selected clip, with the playhead following.
+let clipSolo = null;
+async function playClip() {
+  if (clipSolo) return stopClips();
+  stopClips();
+  stopListening();
+  const c = state.visual.items[previewIndex];
+  const from = editor.t < c.out - 0.1 ? editor.t : c.in;
+  await seek(c.el, from);
+  c.el.muted = false;
+  c.el.volume = Number($('vol-orig').value);
+  await c.el.play();
+  clipSolo = { c };
+  $('btn-clip-play').textContent = '■ Stop';
+  const tick = () => {
+    if (clipSolo?.c !== c) return;
+    if (c.el.ended || c.el.currentTime >= c.out - 0.02) return stopClips();
+    editor.setHead(c.el.currentTime);
+    drawPreview();
+    clipSolo.raf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+$('btn-clip-play').onclick = playClip;
 
 async function showClip(i) {
   stopClips();
   previewIndex = i;
   renderClips();
   const c = state.visual.items[i];
+  editor.setHead(c.in);
   await seek(c.el, c.in);
   drawPreview();
 }
@@ -228,6 +325,7 @@ function moveClip(i, step) {
   const items = state.visual.items;
   const j = i + step;
   if (j < 0 || j >= items.length) return;
+  saveUndo();
   [items[i], items[j]] = [items[j], items[i]];
   previewIndex = j;
   renderClips();
@@ -238,8 +336,15 @@ function moveClip(i, step) {
 function removeClip(i) {
   stopClips();
   const items = state.visual.items;
+  if (items.length === 1) {
+    // The last clip: start again from the beginning (nothing left to undo into).
+    releaseVisual(state.visual);
+    state.visual = null;
+    history.length = 0;
+    return showVisual();
+  }
+  saveUndo();
   items[i].el.pause();
-  URL.revokeObjectURL(items[i].url);
   items.splice(i, 1);
   if (previewIndex >= i && previewIndex > 0) previewIndex -= 1;
   if (!items.length) state.visual = null;
@@ -255,6 +360,7 @@ async function playClips() {
   const seq = new Sequence(items);
   clipPlay = { seq, src: null };
   $('btn-play-clips').textContent = '■ Stop';
+  $('btn-clip-play').textContent = '▶ Play clip';
   await seq.prepare();
   if (clipPlay?.seq !== seq) return;
   for (const c of items) { c.el.muted = false; c.el.volume = Number($('vol-orig').value); }
@@ -281,6 +387,15 @@ async function playClips() {
 }
 
 function stopClips() {
+  if (clipSolo) {
+    const { c, raf } = clipSolo;
+    clipSolo = null;
+    cancelAnimationFrame(raf);
+    c.el.pause();
+    c.el.muted = true;
+    $('btn-clip-play').textContent = '▶ Play clip';
+    drawPreview();
+  }
   if (!clipPlay) return;
   const { seq, src, raf } = clipPlay;
   clipPlay = null;
@@ -288,7 +403,7 @@ function stopClips() {
   seq.stop();
   try { src?.stop(); } catch { /* already ended */ }
   for (const c of seq.parts) c.el.muted = true;
-  $('btn-play-clips').textContent = '▶ Play';
+  $('btn-play-clips').textContent = '▶ Play all';
   if (state.visual?.kind === 'clips') showClip(previewIndex);
 }
 

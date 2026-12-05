@@ -47,13 +47,33 @@
         </div>
         <div id="clips" class="hidden">
           <ol class="thumbs clip-list" id="clip-list" aria-label="Clips, in the order they play"></ol>
+          <div class="clip-edit" id="clip-edit">
+            <p class="sub row-label" id="clip-edit-title">Clip 1</p>
+            <p class="sub">Drag the handles to keep the good part. Tap the strip to pick a moment, then <b>Cut here</b> to split the clip in two.</p>
+            <div class="strip-wrap" id="strip-wrap">
+              <div class="strip" id="strip"></div>
+              <div class="sel" id="clip-sel">
+                <div class="handle l" id="c-start" role="slider" tabindex="0" aria-label="Start of the clip"></div>
+                <div class="handle r" id="c-end" role="slider" tabindex="0" aria-label="End of the clip"></div>
+              </div>
+              <div class="playhead" id="clip-head"></div>
+            </div>
+            <div class="trim-row">
+              <div class="clip-tools">
+                <button id="btn-clip-play" class="btn ghost" type="button">▶ Play clip</button>
+                <button id="btn-cut" class="btn ghost" type="button">✂ Cut here</button>
+              </div>
+              <span class="times" id="clip-times"></span>
+            </div>
+          </div>
           <div class="pictures-row">
             <label class="btn ghost add-more">
               <input type="file" id="in-more-clips" accept="video/*" multiple class="sr-only" />
               + Add videos
             </label>
             <button id="btn-film-more" class="btn ghost" type="button"><span aria-hidden="true">🎥</span> Film more</button>
-            <button id="btn-play-clips" class="btn ghost" type="button">▶ Play</button>
+            <button id="btn-play-clips" class="btn ghost" type="button">▶ Play all</button>
+            <button id="btn-undo" class="btn ghost" type="button" disabled>↶ Undo</button>
           </div>
           <p class="times clips-meta" id="clips-meta"></p>
         </div>
