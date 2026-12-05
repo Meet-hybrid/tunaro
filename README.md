@@ -2,6 +2,8 @@
 
 Put any sound on any picture or video clip, and export a video ready for social media. It all happens in the browser: nothing is uploaded to a server.
 
+**Try it: [tunaro-beta.vercel.app](https://tunaro-beta.vercel.app)**
+
 ## Features
 
 1. **Templates.** One tap on Birthday, Church event, Throwback, Party or Memories sets the format, look, text style and slideshow style together. Everything stays editable, and a template never overwrites text you typed yourself.
