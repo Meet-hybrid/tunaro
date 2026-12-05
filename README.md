@@ -46,4 +46,6 @@ With **WhatsApp size**, every video is encoded to stay under about 9.5 MB, becau
 
 ## Deploying
 
-The `public/` folder is a plain static site. It can go on any static host (Netlify, Vercel, GitHub Pages or Cloudflare Pages) with no server needed. The host must serve the site over HTTPS, which all of these do by default; the Share button needs it.
+The `public/` folder is a plain static site. It can go on any static host (Netlify, Vercel, GitHub Pages or Cloudflare Pages) with no server needed. The host must serve the site over HTTPS, which all of these do by default: browsers only allow the camera and microphone on HTTPS pages, and the Share button needs it too.
+
+On Vercel, import the repository with no other settings: `vercel.json` tells it there is no build step and the site is in `public/`. Every push to `main` then deploys.
