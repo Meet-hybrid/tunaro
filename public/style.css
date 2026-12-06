@@ -41,8 +41,9 @@ body {
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, a, label, input, select, textarea { touch-action: manipulation; }
 
-.top { max-width: 1180px; margin: 0 auto; padding: 24px 16px 8px; }
+.top { max-width: 1180px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 20px; letter-spacing: -0.01em; }
 .logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent);
   -webkit-mask: none; position: relative; }
@@ -53,12 +54,14 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   linear-gradient(var(--accent-ink), var(--accent-ink)) 100% 50%/2.4px 70% no-repeat; }
 .tagline { margin: 4px 0 0; color: var(--muted); }
 
-.layout { max-width: 1180px; margin: 0 auto; padding: 12px 16px 48px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+.layout { --gl: max(16px, env(safe-area-inset-left)); --gr: max(16px, env(safe-area-inset-right));
+  max-width: 1180px; margin: 0 auto; padding: 12px var(--gr) 48px var(--gl); display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 900px) {
   .layout { grid-template-columns: minmax(0, 460px) minmax(0, 1fr); align-items: start; }
   .stage { position: sticky; top: 16px; }
 }
 .steps { display: flex; flex-direction: column; gap: 14px; }
+.render-bar { display: grid; gap: 10px; }
 
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
@@ -227,7 +230,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .preview-frame[data-format="16:9"] { aspect-ratio: 16 / 9; width: 100%; }
 @media (min-width: 900px) { .preview-frame[data-format="1:1"] { width: min(100%, 72vh); } }
 #preview { width: 100%; height: 100%; display: block; }
-.empty { position: absolute; inset: 0; display: grid; place-items: center; color: #8a8aa3; font-size: 14px; background: repeating-conic-gradient(#14141f 0 25%, #191926 0 50%) 0 0/24px 24px; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 12px; color: #8a8aa3; font-size: 14px; background: repeating-conic-gradient(#14141f 0 25%, #191926 0 50%) 0 0/24px 24px; }
 
 .result { margin-top: 16px; }
 .convert { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--accent-soft); display: grid; gap: 10px; }
@@ -238,7 +241,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .row .btn { flex: 1 1 auto; }
 
 /* progress toast */
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); z-index: 10;
+.toast { position: fixed; left: 50%; bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px)); transform: translateX(-50%); width: min(420px, calc(100% - 32px)); z-index: 10;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.25); animation: up .25s ease-out; }
 @keyframes up { from { opacity: 0; transform: translate(-50%, 12px); } }
 .toast-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -246,7 +249,35 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 #toast-bar, #convert-bar { height: 100%; width: 0; background: var(--accent); border-radius: inherit; transition: width .2s linear; }
 .toast-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 
-.alert { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 11; width: min(460px, calc(100% - 32px));
+.alert { position: fixed; top: max(16px, calc(env(safe-area-inset-top) + 8px)); left: 50%; transform: translateX(-50%); z-index: 11; width: min(460px, calc(100% - 32px));
   background: var(--danger); color: #fff; padding: 10px 14px; border-radius: 10px; font-weight: 500; box-shadow: var(--shadow); }
+
+/* phones and small tablets: preview pinned on top, Create video pinned at the bottom */
+@media (max-width: 899px) {
+  .stage { display: contents; }
+  .preview-bar { order: -1; position: sticky; top: 0; z-index: 5; margin: 0 calc(-1 * var(--gr)) 0 calc(-1 * var(--gl));
+    padding: max(8px, env(safe-area-inset-top)) var(--gr) 8px var(--gl); background: var(--bg); border-bottom: 1px solid var(--line); }
+  /* once the video is made, the result needs the room */
+  .layout:has(#result:not(.hidden)) .preview-bar { position: static; border-bottom: 0; }
+  .preview-frame { --ph: 30vh; --ph: 30svh; width: min(100%, var(--ph)); }
+  .preview-frame[data-format="9:16"] { width: calc(var(--ph) * 9 / 16); }
+  .preview-frame[data-format="16:9"] { width: min(100%, calc(var(--ph) * 16 / 9)); }
+  .result { order: 1; margin-top: 0; }
+  .result video { max-height: 55svh; }
+  .render-bar { position: sticky; bottom: 0; z-index: 4; gap: 4px; margin: 0 calc(-1 * var(--gr)) 0 calc(-1 * var(--gl));
+    padding: 8px var(--gr) max(8px, env(safe-area-inset-bottom)) var(--gl); background: var(--bg); border-top: 1px solid var(--line); }
+  .render-bar .btn.big { padding: 12px; }
+  .render-bar .hint { font-size: 12px; line-height: 1.35; }
+  .text-input, .caption-lines input { font-size: 16px; }
+}
+
+/* fingers need bigger targets than a mouse */
+@media (pointer: coarse) {
+  .handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -15px; right: -15px; }
+  .thumbs { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+  .thumb .tools button { width: 36px; height: 36px; font-size: 15px; }
+  .switch input { width: 22px; height: 22px; }
+  .cam-denoise input { width: 20px; height: 20px; }
+}
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
