@@ -176,6 +176,11 @@ button, a, label, input, select, textarea { touch-action: manipulation; }
 #seg-transition, #seg-motion { margin-top: 6px; }
 .look-label { margin: 14px 0 8px; font-weight: 600; color: var(--text); }
 .seg.looks button { flex-direction: row; justify-content: flex-start; gap: 8px; padding: 9px 10px; }
+.seg.fx button { padding: 9px 6px; }
+.fx-ico { font-size: 18px; line-height: 1; color: var(--accent); }
+.fx-rgb { color: #e5484d; text-shadow: 2px 0 #3e63dd; }
+.fx-hint { margin-top: 8px; text-align: left; }
+.fx-hint:empty { display: none; }
 .swatch { width: 18px; height: 18px; border-radius: 50%; flex: none; border: 1px solid rgba(0,0,0,.12); }
 .sw-none { background: conic-gradient(#e5484d, #f5a524, #46a758, #3e63dd, #8e4ec6, #e5484d); }
 .sw-warm { background: linear-gradient(135deg, #ffb35c, #e86a3a); }

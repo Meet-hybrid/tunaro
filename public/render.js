@@ -2,6 +2,7 @@
 // and record both with MediaRecorder.
 import { SIZES, drawFrame, drawSlideshow, applyLook, drawText } from './draw.js';
 import { captionAt } from './captions.js';
+import { applyFx } from './fx.js';
 import { Sequence, videoElement, totalLength } from './clips.js';
 
 const FPS = 30;
@@ -54,6 +55,7 @@ const once = (el, ev) => new Promise((res, rej) => {
  * @param {'replace'|'mix'} o.mix  @param {number} o.newVol  @param {number} o.origVol
  * @param {number[]|null} [o.cuts]  slideshow change times, seconds into the selection
  * @param {string} [o.look]  filter name, see LOOKS in draw.js
+ * @param {{name:string, beats:number[]|null}} [o.fx]  effect, see fx.js; beats are seconds into the video
  * @param {{text:string, style:string, pos:string}} [o.text]  optional title, see drawText
  * @param {{transition:string, motion:boolean}} [o.slide]  slideshow transition and gentle zoom
  * @param {{lines:{start:number,end:number,text:string}[], style:string, pos:string}|null} [o.captions]  timed captions
@@ -137,6 +139,7 @@ export async function render(o) {
     else if (seq) drawFrame(ctx, W, H, seq.current.el, seq.current.w, seq.current.h, o.fit);
     else drawFrame(ctx, W, H, src, o.visual.w, o.visual.h, o.fit);
     applyLook(ctx, W, H, o.look);
+    applyFx(ctx, W, H, o.fx?.name, elapsed(), o.fx?.beats);
     drawText(ctx, W, H, o.text);
     if (o.captions) drawText(ctx, W, H, { ...o.captions, text: captionAt(o.captions.lines, elapsed()) });
   };

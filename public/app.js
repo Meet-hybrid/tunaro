@@ -1,6 +1,7 @@
 import { SIZES, drawFrame, drawSlideshow, evenCuts, applyLook, drawText } from './draw.js';
 import { detectBeats, beatCuts } from './beats.js';
 import { applyEffect } from './effects.js';
+import { applyFx } from './fx.js';
 import { captionAt } from './captions.js';
 import { Trimmer, fmt } from './waveform.js';
 import { render, pickMime, bitrates, TARGET_BYTES } from './render.js';
@@ -20,6 +21,7 @@ const state = {
   mix: 'replace',
   timing: 'even', // slideshow: 'even' or 'beat'
   look: 'none',    // filter: see LOOKS in draw.js
+  fx: 'none',      // effect: see FX in fx.js
   text: '', textStyle: 'bold', textPos: 'bottom', // optional title or message
   quality: 'whatsapp', // 'whatsapp' (under 9.5 MB) or 'full'
   transition: 'fade', motion: 'still', // slideshow: between and on each picture
@@ -438,6 +440,7 @@ function showVisual() {
   else if (!isVideo) state.visual = null;
   drawPreview();
   if (isVideo) previewLoop();
+  startFx();
   updateReady();
 }
 
@@ -659,9 +662,35 @@ function drawPreview(t = null) {
     drawFrame(pctx, preview.width, preview.height, v?.el, v?.w, v?.h, state.fit);
   }
   if (v) applyLook(pctx, preview.width, preview.height, state.look);
+  if (v) applyFx(pctx, preview.width, preview.height, state.fx, t ?? performance.now() / 1000, t != null ? fxBeats() : null);
   drawText(pctx, preview.width, preview.height, textSpec());
   // Captions follow the voice while playing; otherwise show the first line so the style can be seen.
   if (state.captions) drawText(pctx, preview.width, preview.height, { ...captionSpec(), text: t != null ? captionAt(state.captions.lines, t) : state.captions.lines[0]?.text });
+}
+
+/** Beat times on the video's clock (seconds into the selection), or null for a steady pulse. */
+const fxBeats = () => (state.beats?.found ? state.beats.beats.map((b) => b - trimmer.start).filter((b) => b > -0.05) : null);
+
+// Effects move even while nothing plays, so the preview shows what they do.
+let fxRunning = false;
+function fxLoop() {
+  const v = state.visual;
+  if (state.fx === 'none' || !v) { fxRunning = false; return; }
+  const busy = listening || clipPlay || mic || state.rendering || v.kind === 'video';
+  if (!busy) drawPreview();
+  requestAnimationFrame(fxLoop);
+}
+function startFx() {
+  if (fxRunning) return;
+  fxRunning = true;
+  requestAnimationFrame(fxLoop);
+}
+function updateFxHint() {
+  const b = state.beats;
+  $('fx-hint').textContent = state.fx === 'none' ? ''
+    : b?.found ? `Hits on the beat of your sound · ${b.bpm} BPM`
+    : state.audio ? 'No clear beat in this sound, so it keeps a steady rhythm'
+    : 'Hits on the beat once you add a sound';
 }
 
 const slideOpts = () => ({ transition: state.transition, motion: state.motion === 'zoom' });
@@ -709,6 +738,7 @@ async function loadAudio(file) {
   state.voiceover = false;
   state.audio = state.audioOriginal = buffer;
   state.beats = detectBeats(buffer);
+  updateFxHint();
   state.effect = 'none';
   for (const b of $('seg-effect').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === 'none'));
   $('audio-choose').classList.add('hidden');
@@ -885,14 +915,14 @@ seg('seg-format', 'format', () => { $('frame').dataset.format = state.format; si
 // ------------------------------------------------------------ templates
 // Each sets several choices at once; every one stays editable afterwards.
 const TEMPLATES = {
-  birthday:  { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Happy birthday!', textStyle: 'box',     textPos: 'bottom', timing: 'beat', transition: 'zoom',  motion: 'zoom' },
-  church:    { format: '9:16', fit: 'fill', look: 'warm',    text: 'Family Week',     textStyle: 'classic', textPos: 'top',    timing: 'even', transition: 'fade',  motion: 'zoom' },
-  throwback: { format: '1:1',  fit: 'fill', look: 'vintage', text: 'Throwback',       textStyle: 'classic', textPos: 'bottom', timing: 'even', transition: 'fade',  motion: 'zoom' },
-  party:     { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Party time!',     textStyle: 'neon',    textPos: 'middle', timing: 'beat', transition: 'slide', motion: 'still' },
-  memories:  { format: '9:16', fit: 'fill', look: 'warm',    text: 'Memories',        textStyle: 'bold',    textPos: 'bottom', timing: 'even', transition: 'fade',  motion: 'zoom' },
+  birthday:  { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Happy birthday!', textStyle: 'box',     textPos: 'bottom', timing: 'beat', transition: 'zoom',  motion: 'zoom',  fx: 'leaks' },
+  church:    { format: '9:16', fit: 'fill', look: 'warm',    text: 'Family Week',     textStyle: 'classic', textPos: 'top',    timing: 'even', transition: 'fade',  motion: 'zoom',  fx: 'none' },
+  throwback: { format: '1:1',  fit: 'fill', look: 'vintage', text: 'Throwback',       textStyle: 'classic', textPos: 'bottom', timing: 'even', transition: 'fade',  motion: 'zoom',  fx: 'vhs' },
+  party:     { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Party time!',     textStyle: 'neon',    textPos: 'middle', timing: 'beat', transition: 'slide', motion: 'still', fx: 'punch' },
+  memories:  { format: '9:16', fit: 'fill', look: 'warm',    text: 'Memories',        textStyle: 'bold',    textPos: 'bottom', timing: 'even', transition: 'fade',  motion: 'zoom',  fx: 'leaks' },
 };
 const TEMPLATE_GROUPS = { format: 'seg-format', fit: 'seg-fit', look: 'seg-look', textStyle: 'seg-text-style', textPos: 'seg-text-pos',
-  timing: 'seg-timing', transition: 'seg-transition', motion: 'seg-motion' };
+  timing: 'seg-timing', transition: 'seg-transition', motion: 'seg-motion', fx: 'seg-fx' };
 const templateTexts = new Set(Object.values(TEMPLATES).map((t) => t.text));
 
 /** Choose `value` in a toggle group, as if it had been tapped. */
@@ -913,12 +943,15 @@ $('templates').addEventListener('click', (e) => {
   $('frame').dataset.format = state.format;
   sizePreview();
   updatePicturesMeta();
+  updateFxHint();
+  startFx();
   drawPreview();
   updateReady();
 });
 seg('seg-fit', 'fit', drawPreview);
 seg('seg-quality', 'quality', () => updateReady());
 seg('seg-look', 'look', drawPreview);
+seg('seg-fx', 'fx', () => { updateFxHint(); startFx(); drawPreview(); });
 // Voice effect: re-process the original sound; the trim selection stays where it is.
 seg('seg-effect', 'effect', () => {
   if (!state.audioOriginal) return;
@@ -1054,6 +1087,7 @@ $('btn-render').onclick = async () => {
       format: state.format, fit: state.fit, mix: state.mix,
       cuts: state.visual.kind === 'images' ? slideCuts() : null,
       look: state.look,
+      fx: { name: state.fx, beats: fxBeats() },
       quality: state.quality,
       text: textSpec(),
       captions: state.captions ? { ...captionSpec(), lines: state.captions.lines } : null,
