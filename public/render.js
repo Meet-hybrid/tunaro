@@ -39,6 +39,42 @@ export function pickMime() {
   return ok('video/mp4') ? 'video/mp4' : null;
 }
 
+/**
+ * Play `dur` seconds of `buffer` from `start`, beginning at context time `t0`.
+ * With `loop`, a sound that runs out starts again from `start`, crossfaded so
+ * the join is smooth; without it, it plays once and stops. Returns the
+ * sources, to stop them early.
+ */
+export function scheduleSound(ac, buffer, dest, t0, start, dur, { loop = false, vol = 1 } = {}) {
+  const avail = buffer.duration - start;
+  const fade = Math.min(0.25, avail / 4);
+  const parts = [];
+  let at = 0;
+  for (;;) {
+    const len = Math.min(avail, dur - at);
+    if (len <= 0.01) break;
+    parts.push({ at, len });
+    if (!loop || at + len >= dur - 0.01) break;
+    at += len - fade;
+  }
+  return parts.map(({ at, len }, i) => {
+    const src = ac.createBufferSource();
+    src.buffer = buffer;
+    const g = ac.createGain();
+    const a = t0 + at, b = a + len;
+    const last = i === parts.length - 1;
+    g.gain.setValueAtTime(i === 0 ? vol : 0, a);
+    if (i > 0) g.gain.linearRampToValueAtTime(vol, a + fade);
+    // the end of the video fades a little longer, so it doesn't click
+    const out = last ? Math.min(0.25, len / 2) : fade;
+    g.gain.setValueAtTime(vol, b - out);
+    g.gain.linearRampToValueAtTime(0, b);
+    src.connect(g).connect(dest);
+    src.start(a, start, len);
+    return src;
+  });
+}
+
 const once = (el, ev) => new Promise((res, rej) => {
   el.addEventListener(ev, res, { once: true });
   el.addEventListener('error', () => rej(new Error('Could not play the video')), { once: true });
@@ -48,7 +84,9 @@ const once = (el, ev) => new Promise((res, rej) => {
  * @param {object} o
  * @param {object} o.visual  one video, a slideshow ({kind:'images', items}) or clips ({kind:'clips', items}, see clips.js)
  * @param {AudioBuffer|null} o.audio  the added sound; optional for clips, which have their own
- * @param {number} o.start  @param {number} o.end  the part of the added sound to use
+ * @param {number} o.start  where in the added sound to begin
+ * @param {number} o.duration  length of the video, set by its pictures or clips
+ * @param {boolean} [o.loop]  repeat the sound if it is shorter than the video (music, not voices)
  * @param {number} [o.clipVol]  volume of the clips' own sound, 0 to 1
  * @param {'whatsapp'|'full'} [o.quality]  see bitrates()
  * @param {'1:1'|'9:16'|'16:9'} o.format  @param {'fill'|'fit'} o.fit
@@ -66,9 +104,7 @@ export async function render(o) {
   if (!mime) throw new Error('This browser cannot record video. Try Chrome, Edge, Firefox or Safari 16+.');
   const [W, H] = SIZES[o.format];
   const isClips = o.visual.kind === 'clips';
-  // Clips set the length; otherwise the chosen part of the sound does.
-  const dur = isClips ? totalLength(o.visual.items) : o.end - o.start;
-  const soundLen = o.audio ? Math.min(o.end - o.start, dur) : 0;
+  const dur = isClips ? totalLength(o.visual.items) : o.duration;
 
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
@@ -78,15 +114,7 @@ export async function render(o) {
   await ac.resume();
   const dest = ac.createMediaStreamDestination();
 
-  // new sound: the trimmed selection, with a short fade-out so it doesn't click
-  let music = null, musicGain = null;
-  if (o.audio) {
-    music = ac.createBufferSource();
-    music.buffer = o.audio;
-    musicGain = ac.createGain();
-    music.connect(musicGain).connect(dest);
-  }
-
+  let sounds = [];
   // clips: each gets its own element, with its sound routed into the recording only
   let seq = null;
   if (isClips) {
@@ -107,7 +135,7 @@ export async function render(o) {
   if (o.visual.kind === 'video') {
     vid = document.createElement('video');
     vid.src = o.visual.url;
-    vid.loop = true;
+    vid.loop = false;
     vid.playsInline = true;
     vid.muted = o.mix !== 'mix';
     const ready = once(vid, 'loadeddata');
@@ -148,7 +176,7 @@ export async function render(o) {
   let ticker, finished = false;
   const cleanup = () => {
     clearInterval(ticker);
-    try { music?.stop(); } catch { /* not started or already stopped */ }
+    for (const src of sounds) { try { src.stop(); } catch { /* not started or already stopped */ } }
     vid?.pause();
     if (seq) { seq.stop(); for (const p of seq.parts) { p.el.removeAttribute('src'); p.el.load(); } }
     if (vid) { vid.removeAttribute('src'); vid.load(); }
@@ -186,12 +214,9 @@ export async function render(o) {
       if (seq) await seq.start();
       rec.start(250);
       const t0 = ac.currentTime + 0.05;
-      if (music) {
+      if (o.audio) {
         const vol = isClips || o.mix === 'mix' ? o.newVol : 1;
-        musicGain.gain.setValueAtTime(vol, t0);
-        musicGain.gain.setValueAtTime(vol, t0 + Math.max(0, soundLen - 0.25));
-        musicGain.gain.linearRampToValueAtTime(0, t0 + soundLen);
-        music.start(t0, o.start, soundLen);
+        sounds = scheduleSound(ac, o.audio, dest, t0, o.start, dur, { loop: o.loop, vol });
       }
       elapsed = seq ? () => seq.elapsed : () => Math.min(dur, Math.max(0, ac.currentTime - t0));
       // setInterval keeps ticking (slowly) in background tabs, unlike requestAnimationFrame
@@ -199,9 +224,8 @@ export async function render(o) {
         seq?.tick();
         draw();
         o.onProgress?.(Math.min(1, Math.max(0, elapsed() / dur)));
-        if (seq?.done) { clearInterval(ticker); finish(); }
+        if (seq ? seq.done : elapsed() >= dur) { clearInterval(ticker); finish(); }
       }, 1000 / FPS);
-      if (music && !seq) music.onended = finish;
     };
     begin().catch((e) => { if (!finished) { finished = true; cleanup(); reject(e); } });
   });

@@ -20,7 +20,7 @@
     <section class="steps" aria-label="Steps">
       <!-- Templates: one tap sets format, look, text and slideshow style -->
       <div class="card templates-card">
-        <h2>Templates <small class="opt">optional, everything stays editable</small></h2>
+        <h2>Templates <small class="opt">optional, each with its own beat; everything stays editable</small></h2>
         <div class="templates" id="templates" role="group" aria-label="Templates">
           <button type="button" data-t="birthday"><span class="t-emoji" aria-hidden="true">🎂</span>Birthday</button>
           <button type="button" data-t="church"><span class="t-emoji" aria-hidden="true">⛪</span>Church event</button>
@@ -98,6 +98,7 @@
             <button type="button" data-v="still" aria-pressed="true">Still</button>
             <button type="button" data-v="zoom" aria-pressed="false">Gentle zoom</button>
           </div>
+          <label class="spp"><span>Seconds per picture</span><input type="range" id="spp" min="1" max="15" step="0.5" value="3" /><b id="spp-val">3s</b></label>
           <div class="pictures-row">
             <label class="btn ghost add-more">
               <input type="file" id="in-more" accept="image/*" multiple class="sr-only" />
@@ -117,6 +118,20 @@
             <strong>Choose a song or voice clip</strong>
             <span>MP3, WAV, M4A… or a video to take the sound from</span>
           </label>
+          <div class="beat-pick">
+            <p class="sub">Or use a beat made for you, free to post anywhere. Tap a style again for a new version.</p>
+            <div class="seg beat-styles" id="beat-styles" role="group" aria-label="Make a beat">
+              <button type="button" data-style="afrobeats"><span class="t-emoji" aria-hidden="true">🥁</span>Afrobeats</button>
+              <button type="button" data-style="amapiano"><span class="t-emoji" aria-hidden="true">🎹</span>Amapiano</button>
+              <button type="button" data-style="praise"><span class="t-emoji" aria-hidden="true">🙌</span>Praise</button>
+              <button type="button" data-style="celebration"><span class="t-emoji" aria-hidden="true">🎉</span>Celebration</button>
+              <button type="button" data-style="lofi"><span class="t-emoji" aria-hidden="true">☕</span>Lo-fi</button>
+              <button type="button" data-style="trap"><span class="t-emoji" aria-hidden="true">🔥</span>Trap</button>
+              <button type="button" data-style="chill"><span class="t-emoji" aria-hidden="true">🌊</span>Chill</button>
+              <button type="button" data-style="random"><span class="t-emoji" aria-hidden="true">🎲</span>Surprise me</button>
+            </div>
+            <p class="hint" id="beat-status" role="status" aria-live="polite"></p>
+          </div>
           <button id="btn-voiceover" class="btn primary record-btn hidden" type="button"><span class="mic" aria-hidden="true"></span>Record a voiceover while your clips play</button>
           <p class="sub hidden" id="voiceover-hint">Your clips play in the preview, silently, while you talk. Stop any time; it stops by itself at the end.</p>
           <button id="btn-record" class="btn ghost record-btn" type="button"><span class="mic" aria-hidden="true"></span>Record your voice</button>
@@ -135,7 +150,7 @@
           <button class="link" id="audio-change" type="button">Change</button>
         </div>
         <div id="trim" class="hidden">
-          <p class="sub">Drag the handles to pick the part you want. Drag the middle to move it.</p>
+          <p class="sub" id="trim-hint">Drag the handles to pick the part you want. Drag the middle to move it.</p>
           <div class="wave-wrap" id="wave-wrap">
             <canvas id="wave"></canvas>
             <div class="sel" id="sel">
@@ -148,6 +163,7 @@
             <button id="btn-listen" class="btn ghost" type="button">▶ Play selection</button>
             <span class="times"><span id="t-start">0:00.0</span> – <span id="t-end">0:00.0</span> · <b id="t-len">0s</b></span>
           </div>
+          <p class="fit-note hidden" id="fit-note"><span id="fit-text"></span> <button id="btn-fit" class="link" type="button">Fit pictures to the sound</button></p>
           <p class="sub row-label">Voice effect</p>
           <div class="seg effects" id="seg-effect" role="group" aria-label="Voice effect">
             <button type="button" data-v="none" aria-pressed="true">Normal</button>

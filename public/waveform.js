@@ -37,12 +37,29 @@ export class Trimmer {
     }
     this.mono = mono;
     this.start = 0;
-    this.end = Math.min(buffer.duration, DEFAULT_LEN);
-    this.update();
+    this.set(0, Math.min(buffer.duration, DEFAULT_LEN));
+  }
+
+  /**
+   * `len` seconds: the selection keeps that length and only moves, because the
+   * video's length is set by its pictures or clips. null: free handles again.
+   */
+  setWindow(len) {
+    this.fixed = len > 0 ? len : null;
+    this.wrap.classList.toggle('fixed', !!this.fixed);
+    if (this.buffer) this.set(this.start, this.end);
   }
 
   set(start, end) {
     const dur = this.duration;
+    if (this.fixed) {
+      const len = Math.min(this.fixed, dur);
+      start = Math.max(0, Math.min(start, dur - len));
+      this.start = start;
+      this.end = start + len;
+      this.update();
+      return;
+    }
     start = Math.max(0, Math.min(start, dur - MIN_LEN));
     end = Math.min(dur, Math.max(end, start + MIN_LEN));
     this.start = start;
@@ -106,7 +123,11 @@ export class Trimmer {
     this.wrap.addEventListener('pointerdown', (e) => {
       if (!this.buffer) return;
       const t = this.timeAt(e.clientX);
-      if (e.target === this.hStart) mode = 'start';
+      if (this.fixed) {
+        mode = 'move';
+        // a tap outside the window centres it there
+        if (e.target === this.wrap || e.target === this.canvas) this.set(t - this.fixed / 2, 0);
+      } else if (e.target === this.hStart) mode = 'start';
       else if (e.target === this.hEnd) mode = 'end';
       else if (e.target === this.sel) mode = 'move';
       else {

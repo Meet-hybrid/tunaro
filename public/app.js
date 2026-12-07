@@ -2,9 +2,10 @@ import { SIZES, drawFrame, drawSlideshow, evenCuts, applyLook, drawText } from '
 import { detectBeats, beatCuts } from './beats.js';
 import { applyEffect } from './effects.js';
 import { applyFx } from './fx.js';
+import { makeBeat, STYLES } from './music.js';
 import { captionAt } from './captions.js';
 import { Trimmer, fmt } from './waveform.js';
-import { render, pickMime, bitrates, TARGET_BYTES } from './render.js';
+import { render, pickMime, bitrates, TARGET_BYTES, scheduleSound } from './render.js';
 import { openClip, Sequence, seek, totalLength, clipLength, videoElement, thumbnail } from './clips.js';
 import { ClipEditor } from './clipedit.js';
 import { Camera, VOICE } from './camera.js';
@@ -25,6 +26,10 @@ const state = {
   text: '', textStyle: 'bold', textPos: 'bottom', // optional title or message
   quality: 'whatsapp', // 'whatsapp' (under 9.5 MB) or 'full'
   transition: 'fade', motion: 'still', // slideshow: between and on each picture
+  secsPerPic: 3,   // slideshow: how long each picture shows; this sets the video's length
+  template: null,  // the template whose cut rhythm is in use, until the length or sound is changed
+  recorded: false, // the sound was recorded here: a voice, so it never repeats
+  madeBeat: null,  // { style, seed } while the sound is a made beat, so it can be remade to a new length
   captions: null,  // { lines: [{start, end, text}], start, end } for the selection they were made from
   voiceover: false, // the sound was recorded over the clips, so it starts with them
   beats: null,     // detectBeats() result for the current sound
@@ -109,24 +114,10 @@ async function loadVisuals(fileList, { append = false } = {}) {
     return showError('Pictures and video clips can’t be mixed yet. Use pictures, or videos.');
   }
   // Several videos, or more videos added to one, are joined as clips.
-  if (videos.length > 1 || (videos.length && append)) return addClips(videos);
+  // Videos open as clips, even one, so they can be trimmed and set the video's length.
+  if (videos.length) return addClips(videos);
 
-  if (videos.length) {
-    const file = videos[0];
-    const url = URL.createObjectURL(file);
-    try {
-      const v = document.createElement('video');
-      v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
-      v.src = url;
-      await waitFor(v, 'loadeddata');
-      v.play().catch(() => {});
-      releaseVisual(state.visual);
-      state.visual = { kind: 'video', url, el: v, w: v.videoWidth, h: v.videoHeight, name: file.name };
-    } catch {
-      URL.revokeObjectURL(url);
-      return showError("Couldn't open that video. Try an MP4 or WebM.");
-    }
-  } else {
+  {
     const keep = append && state.visual?.kind === 'images' ? state.visual.items : [];
     const room = MAX_PICTURES - keep.length;
     if (room <= 0) return showError(`A slideshow can have up to ${MAX_PICTURES} pictures.`);
@@ -144,7 +135,7 @@ async function loadVisuals(fileList, { append = false } = {}) {
 }
 
 /** Adds videos (chosen or filmed) to the end of the clips; one plain video becomes the first clip. */
-async function addClips(files) {
+async function addClips(files, { filmed = false } = {}) {
   stopClips();
   let keep = [];
   if (state.visual?.kind === 'clips') keep = state.visual.items;
@@ -162,7 +153,7 @@ async function addClips(files) {
   for (const c of opened) urls.add(c.url);
   state.visual = { kind: 'clips', items: [...keep, ...opened], urls };
   previewIndex = keep.length;
-  if (first) clipLevels();
+  if (first) clipLevels(filmed);
   if (failed > 0) showError(`${failed} video${failed > 1 ? 's' : ''} couldn't be opened and ${failed > 1 ? 'were' : 'was'} skipped.`);
   else if (files.length > room) showError(`Only the first ${room} were added: you can join up to ${MAX_CLIPS} clips.`);
   showVisual();
@@ -181,10 +172,10 @@ function videoAsClip(v) {
 }
 
 /** Clips usually carry talking, so keep their sound full and any added sound underneath; and keep vlogs sharp. */
-function clipLevels() {
+function clipLevels(filmed) {
   $('vol-orig').value = '1';
   $('vol-new').value = '0.35';
-  setQuality('full');
+  if (filmed) setQuality('full');
 }
 
 function setQuality(q) {
@@ -364,7 +355,7 @@ function removeClip(i) {
 }
 
 // Playing the clips in the preview, with their own sound and any added sound.
-let clipPlay = null; // { seq, src, raf }
+let clipPlay = null; // { seq, srcs, raf }
 async function playClips() {
   if (clipPlay) return stopClips();
   stopListening();
@@ -380,13 +371,8 @@ async function playClips() {
   if (state.audio) {
     const ac = getAC();
     await ac.resume();
-    const src = ac.createBufferSource();
-    const g = ac.createGain();
-    g.gain.value = Number($('vol-new').value);
-    src.buffer = state.audio;
-    src.connect(g).connect(ac.destination);
-    src.start(0, trimmer.start, Math.min(trimmer.end - trimmer.start, seq.length));
-    clipPlay.src = src;
+    clipPlay.srcs = scheduleSound(ac, state.audio, ac.destination, ac.currentTime, trimmer.start, seq.length,
+      { loop: loopSound(), vol: Number($('vol-new').value) });
   }
   const tick = () => {
     if (clipPlay?.seq !== seq) return;
@@ -409,11 +395,11 @@ function stopClips() {
     drawPreview();
   }
   if (!clipPlay) return;
-  const { seq, src, raf } = clipPlay;
+  const { seq, srcs = [], raf } = clipPlay;
   clipPlay = null;
   cancelAnimationFrame(raf);
   seq.stop();
-  try { src?.stop(); } catch { /* already ended */ }
+  for (const src of srcs) { try { src.stop(); } catch { /* already ended */ } }
   for (const c of seq.parts) c.el.muted = true;
   $('btn-play-clips').textContent = '▶ Play all';
   if (state.visual?.kind === 'clips') showClip(previewIndex);
@@ -500,11 +486,28 @@ function removePicture(i) {
 /** Whether pictures change on the beat right now (chosen, and the sound has one). */
 const onBeat = () => state.timing === 'beat' && !!state.beats?.found;
 
-/** When each picture hands over to the next, in seconds into the selection. */
+/** The pictures in slideshow order; a template with more slots than pictures repeats them. */
+function slideItems() {
+  const items = state.visual?.kind === 'images' ? state.visual.items : [];
+  const slots = state.template ? TEMPLATES[state.template].slots : 0;
+  if (!items.length || items.length >= slots) return items;
+  return Array.from({ length: slots }, (_, i) => items[i % items.length]);
+}
+
+/** Length of the finished video, set by the pictures or clips; null without them. */
+function videoLength() {
+  const v = state.visual;
+  if (v?.kind === 'clips') return totalLength(v.items) || null;
+  if (v?.kind === 'images') return slideItems().length * state.secsPerPic || null;
+  if (v?.kind === 'video') return Number.isFinite(v.el.duration) ? v.el.duration : null;
+  return null;
+}
+
+/** When each picture hands over to the next, in seconds into the video. */
 function slideCuts() {
-  const n = state.visual?.kind === 'images' ? state.visual.items.length : 0;
-  const len = trimmer.end - trimmer.start;
-  return onBeat() ? beatCuts(state.beats.beats, trimmer.start, trimmer.end, n) : evenCuts(n, len);
+  const n = slideItems().length;
+  const len = videoLength() ?? 0;
+  return onBeat() ? beatCuts(state.beats.beats, trimmer.start, trimmer.start + len, n) : evenCuts(n, len);
 }
 
 function updatePicturesMeta() {
@@ -514,13 +517,14 @@ function updatePicturesMeta() {
   const pics = `${n} picture${n > 1 ? 's' : ''}`;
   $('seg-timing').classList.toggle('hidden', n < 2);
   $('transition-row').classList.toggle('hidden', n < 2);
-  const len = state.audio ? trimmer.end - trimmer.start : 0;
-  let text;
-  if (!(len > 0)) text = `${pics} · they share the sound you pick`;
-  else if (n > 1 && state.timing === 'beat' && state.beats && !state.beats.found) text = `${pics} · no clear beat in this sound, so they change evenly (${(len / n).toFixed(1)}s each)`;
-  else if (n > 1 && onBeat()) text = `${pics} · on the beat · ${state.beats.bpm} BPM`;
-  else text = `${pics} · ${(len / n).toFixed(1)}s each`;
+  const slots = slideItems().length;
+  const len = fmt(Math.round(videoLength() ?? 0)).replace(/\.\d$/, '');
+  let text = slots > n ? `${pics} in ${slots} slots · ${len}` : `${pics} · ${len}`;
+  if (n > 1 && state.timing === 'beat' && state.beats && !state.beats.found) text += ' · no clear beat in this sound, so they change evenly';
+  else if (n > 1 && onBeat()) text += ` · on the beat · ${state.beats.bpm} BPM`;
   $('pictures-meta').textContent = text;
+  $('spp').value = String(state.secsPerPic);
+  $('spp-val').textContent = `${+state.secsPerPic.toFixed(1)}s`;
 }
 
 bindDrop('drop-visual', 'in-visual', (files) => loadVisuals(files));
@@ -594,7 +598,7 @@ async function endTake() {
   if (!file) return;
   takes += 1;
   $('cam-takes').textContent = `${takes} clip${takes > 1 ? 's' : ''} added`;
-  await addClips([file]);
+  await addClips([file], { filmed: true });
 }
 
 async function closeCamera() {
@@ -649,7 +653,7 @@ function drawPreview(t = null) {
   const v = state.visual;
   if (v?.kind === 'images') {
     if (t != null) {
-      drawSlideshow(pctx, preview.width, preview.height, v.items, t, trimmer.end - trimmer.start, state.fit, slideCuts(), slideOpts());
+      drawSlideshow(pctx, preview.width, preview.height, slideItems(), t, videoLength(), state.fit, slideCuts(), slideOpts());
     } else {
       const it = v.items[previewIndex] ?? v.items[0];
       drawFrame(pctx, preview.width, preview.height, it?.el, it?.w, it?.h, state.fit);
@@ -725,7 +729,7 @@ const trimmer = new Trimmer({
   },
 });
 
-async function loadAudio(file) {
+async function loadAudio(file, { recorded = false } = {}) {
   if (!file.type.startsWith('audio/') && !file.type.startsWith('video/')) return showError('Please choose a sound file (or a video to take the sound from).');
   let buffer;
   try {
@@ -734,22 +738,97 @@ async function loadAudio(file) {
     return showError("Couldn't read the sound in that file. Try MP3, WAV, M4A or OGG.");
   }
   if (buffer.duration < 0.5) return showError('That sound is too short (needs at least half a second).');
+  leaveTemplate();
+  state.madeBeat = null;
+  state.recorded = recorded;
+  useSound(buffer, `${file.name} · ${fmt(buffer.duration)}`, detectBeats(buffer));
+}
+
+/** Make `buffer` the sound. `beats`: from detectBeats, or exact for a made beat. */
+function useSound(buffer, name, beats) {
   stopListening();
   state.voiceover = false;
   state.audio = state.audioOriginal = buffer;
-  state.beats = detectBeats(buffer);
+  state.beats = beats;
   updateFxHint();
   state.effect = 'none';
   for (const b of $('seg-effect').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === 'none'));
   $('audio-choose').classList.add('hidden');
   $('audio-info').classList.remove('hidden');
-  $('audio-name').textContent = `${file.name} · ${fmt(buffer.duration)}`;
+  $('audio-name').textContent = name;
   $('trim').classList.remove('hidden');
   clearCaptions();
   trimmer.load(buffer);
   showMixStep(state.visual?.kind === 'clips');
 }
 bindDrop('drop-audio', 'in-audio', (files) => loadAudio(files[0]));
+
+// Made beats: every tap makes a new version in that style, as long as the video.
+const DEFAULT_BEAT_LEN = 30; // before there are pictures or clips to set the length
+let making = 0;
+
+/** Make a beat and use it as the sound. `opts.bpm` fixes the tempo (templates). */
+function beatBusy(text) {
+  for (const x of $('beat-styles').querySelectorAll('button')) x.disabled = !!text;
+  $('beat-status').textContent = text;
+}
+
+async function useBeat(style, seed, opts = {}, label = `${STYLES[style].label} beat`) {
+  const me = ++making;
+  // the beat being replaced must not be remade to the new length meanwhile
+  clearTimeout(remakeTimer);
+  state.madeBeat = null;
+  beatBusy(`Making a ${STYLES[style].label} beat…`);
+  try {
+    const len = videoLength() ?? DEFAULT_BEAT_LEN;
+    const { buffer, bpm, beats } = await makeBeat(style, len, seed, opts);
+    if (me !== making) return; // a newer beat was asked for meanwhile
+    useSound(buffer, `${label} · ${bpm} BPM`, { found: true, bpm, beats });
+    state.madeBeat = { style, seed, opts, label };
+    state.recorded = false;
+    updateReady();
+  } catch (err) {
+    showError(`Couldn't make the beat: ${err.message}`);
+  } finally {
+    if (me === making) beatBusy('');
+  }
+}
+
+/** The video's length changed: make the same beat again at the new length, so it ends with the video. */
+async function remakeBeat() {
+  const mb = state.madeBeat, len = videoLength();
+  if (!mb || !len) return;
+  const me = ++making;
+  beatBusy('Fitting the beat to the new length…');
+  try {
+    const { buffer, bpm, beats } = await makeBeat(mb.style, len, mb.seed, mb.opts);
+    if (me !== making || state.madeBeat !== mb) return;
+    stopListening();
+    stopClips();
+    state.audioOriginal = buffer;
+    state.audio = state.effect === 'none' ? buffer : applyEffect(buffer, state.effect, getAC());
+    state.beats = { found: true, bpm, beats };
+    clearCaptions();
+    trimmer.replace(state.audio);
+    trimmer.set(0, len);
+    updateFxHint();
+    updateReady();
+    drawPreview();
+  } catch (err) {
+    showError(`Couldn't fit the beat: ${err.message}`);
+  } finally {
+    if (me === making) beatBusy('');
+  }
+}
+
+$('beat-styles').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-style]');
+  if (!b || b.disabled) return;
+  let style = b.dataset.style;
+  if (style === 'random') style = Object.keys(STYLES)[Math.floor(Math.random() * Object.keys(STYLES).length)];
+  leaveTemplate();
+  useBeat(style, Date.now());
+});
 // Change: offer both ways again (a file or a new recording); the current sound stays until replaced.
 $('audio-change').onclick = () => $('audio-choose').classList.toggle('hidden');
 
@@ -858,7 +937,7 @@ async function finishRecording() {
   }
   const type = (rec.mimeType || chunks[0].type || 'audio/webm').split(';')[0];
   const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-  await loadAudio(new File(chunks, `${seq ? 'Voiceover' : 'Voice recording'}.${ext}`, { type }));
+  await loadAudio(new File(chunks, `${seq ? 'Voiceover' : 'Voice recording'}.${ext}`, { type }), { recorded: true });
   if (seq && state.audio) {
     // Use all of it from the start, so it stays in step with the clips; the voice leads.
     state.voiceover = true;
@@ -879,9 +958,9 @@ $('btn-rec-cancel').onclick = () => stopRecording(true);
 let listening = null;
 function stopListening() {
   if (!listening) return;
-  const { src } = listening;
+  const { srcs } = listening;
   listening = null;
-  try { src.stop(); } catch { /* already ended */ }
+  for (const src of srcs) { try { src.stop(); } catch { /* already ended */ } }
   trimmer.setPlayhead(null);
   $('btn-listen').textContent = '▶ Play selection';
   if (state.visual?.kind === 'images') drawPreview();
@@ -890,19 +969,17 @@ $('btn-listen').onclick = async () => {
   if (listening) return stopListening();
   const ac = getAC();
   await ac.resume();
-  const src = ac.createBufferSource();
-  src.buffer = state.audio;
-  src.connect(ac.destination);
-  const { start, end } = trimmer;
+  const { start } = trimmer;
+  const len = videoLength() ?? trimmer.end - trimmer.start;
   const t0 = ac.currentTime;
-  src.start(t0, start, end - start);
-  listening = { src };
+  const me = { srcs: scheduleSound(ac, state.audio, ac.destination, t0, start, len, { loop: loopSound() }) };
+  listening = me;
   $('btn-listen').textContent = '■ Stop';
-  src.onended = () => { if (listening?.src === src) stopListening(); };
   const tick = () => {
-    if (listening?.src !== src) return;
+    if (listening !== me) return;
     const t = ac.currentTime - t0;
-    trimmer.setPlayhead(start + t);
+    if (t >= len) return stopListening();
+    trimmer.setPlayhead(start + (t % (state.audio.duration - start)));
     if (state.visual?.kind === 'images') drawPreview(Math.max(0, t));
     requestAnimationFrame(tick);
   };
@@ -914,16 +991,31 @@ seg('seg-format', 'format', () => { $('frame').dataset.format = state.format; si
 
 // ------------------------------------------------------------ templates
 // Each sets several choices at once; every one stays editable afterwards.
+// Like a sample edit, each also brings its own beat (same every time: fixed
+// seed and tempo) and cut rhythm: a picture every `every` beats, in `slots`
+// slots. Fewer pictures repeat to fill the slots; more get extra slots.
 const TEMPLATES = {
-  birthday:  { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Happy birthday!', textStyle: 'box',     textPos: 'bottom', timing: 'beat', transition: 'zoom',  motion: 'zoom',  fx: 'leaks' },
-  church:    { format: '9:16', fit: 'fill', look: 'warm',    text: 'Family Week',     textStyle: 'classic', textPos: 'top',    timing: 'even', transition: 'fade',  motion: 'zoom',  fx: 'none' },
-  throwback: { format: '1:1',  fit: 'fill', look: 'vintage', text: 'Throwback',       textStyle: 'classic', textPos: 'bottom', timing: 'even', transition: 'fade',  motion: 'zoom',  fx: 'vhs' },
-  party:     { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Party time!',     textStyle: 'neon',    textPos: 'middle', timing: 'beat', transition: 'slide', motion: 'still', fx: 'punch' },
-  memories:  { format: '9:16', fit: 'fill', look: 'warm',    text: 'Memories',        textStyle: 'bold',    textPos: 'bottom', timing: 'even', transition: 'fade',  motion: 'zoom',  fx: 'leaks' },
+  birthday:  { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Happy birthday!', textStyle: 'box',     textPos: 'bottom', timing: 'beat', transition: 'zoom',  motion: 'zoom',  fx: 'leaks',
+               beat: { style: 'celebration', bpm: 120, seed: 7 },  every: 2, slots: 10 },
+  church:    { format: '9:16', fit: 'fill', look: 'warm',    text: 'Family Week',     textStyle: 'classic', textPos: 'top',    timing: 'beat', transition: 'fade',  motion: 'zoom',  fx: 'none',
+               beat: { style: 'praise', bpm: 120, seed: 3 },       every: 4, slots: 8 },
+  throwback: { format: '1:1',  fit: 'fill', look: 'vintage', text: 'Throwback',       textStyle: 'classic', textPos: 'bottom', timing: 'beat', transition: 'fade',  motion: 'zoom',  fx: 'vhs',
+               beat: { style: 'lofi', bpm: 80, seed: 11 },         every: 4, slots: 6 },
+  party:     { format: '9:16', fit: 'fill', look: 'vivid',   text: 'Party time!',     textStyle: 'neon',    textPos: 'middle', timing: 'beat', transition: 'slide', motion: 'still', fx: 'punch',
+               beat: { style: 'afrobeats', bpm: 104, seed: 5 },    every: 2, slots: 12 },
+  memories:  { format: '9:16', fit: 'fill', look: 'warm',    text: 'Memories',        textStyle: 'bold',    textPos: 'bottom', timing: 'beat', transition: 'fade',  motion: 'zoom',  fx: 'leaks',
+               beat: { style: 'chill', bpm: 92, seed: 2 },         every: 4, slots: 6 },
 };
 const TEMPLATE_GROUPS = { format: 'seg-format', fit: 'seg-fit', look: 'seg-look', textStyle: 'seg-text-style', textPos: 'seg-text-pos',
   timing: 'seg-timing', transition: 'seg-transition', motion: 'seg-motion', fx: 'seg-fx' };
 const templateTexts = new Set(Object.values(TEMPLATES).map((t) => t.text));
+
+/** Back to free editing: the length and sound are yours again, the other choices stay. */
+function leaveTemplate() {
+  if (!state.template) return;
+  state.template = null;
+  for (const x of $('templates').querySelectorAll('button')) x.setAttribute('aria-pressed', 'false');
+}
 
 /** Choose `value` in a toggle group, as if it had been tapped. */
 function choose(key, value) {
@@ -940,6 +1032,12 @@ $('templates').addEventListener('click', (e) => {
   const box = $('text-input');
   if (!box.value.trim() || templateTexts.has(box.value.trim())) { box.value = t.text; state.text = t.text; }
   for (const x of $('templates').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+  state.template = b.dataset.t;
+  state.secsPerPic = (t.every * 60) / t.beat.bpm;
+  // The template's beat, unless you've chosen a song or recorded a voice yourself.
+  if (!state.audio || state.madeBeat) {
+    useBeat(t.beat.style, t.beat.seed, { bpm: t.beat.bpm }, `${b.lastChild.textContent.trim()} template beat`);
+  }
   $('frame').dataset.format = state.format;
   sizePreview();
   updatePicturesMeta();
@@ -1025,10 +1123,64 @@ $('btn-captions-clear').onclick = clearCaptions;
 seg('seg-timing', 'timing', () => { updatePicturesMeta(); drawPreview(); });
 seg('seg-mix', 'mix', () => showMixStep(false));
 
+// ------------------------------------------------------------ length
+// The pictures or clips set the video's length; the sound fits around it.
+
+/**
+ * Music repeats to fill a longer video; a voice plays once. Speech often has a
+ * faint pulse (beat clarity about 2 to 3), so only a strong one (made beats
+ * and songs measure 3.7 and up) counts as music, and recordings never do.
+ */
+const MUSIC_CLARITY = 3.5;
+const loopSound = () => !!state.madeBeat || (!state.recorded && (state.beats?.clarity ?? 0) > MUSIC_CLARITY);
+
+let windowLen = null, remakeTimer = null;
+function syncSound() {
+  const len = videoLength();
+  if (!state.audio) return;
+  const win = len ? Math.min(len, state.audio.duration) : null;
+  if (win !== windowLen) {
+    windowLen = win;
+    trimmer.setWindow(win);
+  }
+  $('trim-hint').textContent = len
+    ? `The video is ${fmt(len)} long. Drag to choose which part of the sound plays.`
+    : 'Drag the handles to pick the part you want. Drag the middle to move it.';
+  // A made beat is remade to the new length, so it ends with the video.
+  if (state.madeBeat && len && Math.abs(state.audio.duration - len) > 0.05) {
+    clearTimeout(remakeTimer);
+    remakeTimer = setTimeout(() => remakeBeat(), 400);
+  }
+  // A voice longer than the video would be cut off: say so, and offer to fit the pictures to it.
+  const rest = state.audio.duration - trimmer.start;
+  const cut = len && !loopSound() && !state.madeBeat && rest > len + 0.5;
+  $('fit-note').classList.toggle('hidden', !cut);
+  if (cut) {
+    const pics = state.visual.kind === 'images';
+    $('fit-text').textContent = `Your sound is ${fmt(rest)} but the video is ${fmt(len)}, so it will be cut off.${pics ? '' : ' Add clips, or use a shorter sound.'}`;
+    $('btn-fit').classList.toggle('hidden', !pics);
+  }
+}
+
+$('spp').addEventListener('input', (e) => {
+  state.secsPerPic = Number(e.target.value);
+  updateReady();
+  drawPreview();
+});
+$('btn-fit').onclick = () => {
+  const n = slideItems().length;
+  if (!n || !state.audio) return;
+  state.secsPerPic = Math.max(1, (state.audio.duration - trimmer.start) / n);
+  leaveTemplate();
+  updateReady();
+  drawPreview();
+};
+
 // ------------------------------------------------------------ render
 const MIME = pickMime();
 
 function updateReady() {
+  syncSound();
   updatePicturesMeta();
   $('btn-captions').disabled = !state.audioOriginal || captioning || !!mic;
   $('captions-hint').classList.toggle('hidden', !!state.audioOriginal);
@@ -1049,7 +1201,7 @@ function updateReady() {
   btn.disabled = missing.length > 0 || !!state.rendering || !!mic;
   if (missing.length) { hint.textContent = `Add ${missing.join(' and ')} to start.`; return; }
   const [W, H] = SIZES[state.format];
-  const len = isClips ? totalLength(state.visual.items) : trimmer.end - trimmer.start;
+  const len = videoLength() ?? trimmer.end - trimmer.start;
   const bps = bitrates(state.quality, len, W, H);
   const mb = ((bps.video + bps.audio) * len) / 8 / 1048576;
   const size = state.quality === 'full' ? `about ${Math.max(1, Math.round(mb))} MB` : 'under 9.5 MB';
@@ -1059,8 +1211,8 @@ function updateReady() {
   if (state.quality === 'full' && mb * 1048576 > TARGET_BYTES) hint.textContent += '. Too big for WhatsApp Status: choose WhatsApp size for that.';
   else if (state.quality === 'whatsapp' && len > 60) hint.textContent += '. For a sharper long video, choose Full quality.';
   const pics = state.visual.kind === 'images' ? state.visual.items.length : 0;
-  if (pics > 1 && len / pics < 1) {
-    hint.textContent += '. Each picture shows for under a second: pick a longer part of the sound, or fewer pictures.';
+  if (pics > 1 && len / slideItems().length < 1) {
+    hint.textContent += '. Each picture shows for under a second: give each picture more time.';
   }
 }
 
@@ -1083,7 +1235,8 @@ $('btn-render').onclick = async () => {
   window.addEventListener('beforeunload', warnLeave);
   try {
     const r = await render({
-      visual: state.visual, audio: state.audio, start: trimmer.start, end: trimmer.end,
+      visual: state.visual.kind === 'images' ? { ...state.visual, items: slideItems() } : state.visual,
+      audio: state.audio, start: trimmer.start, duration: videoLength(), loop: loopSound(),
       format: state.format, fit: state.fit, mix: state.mix,
       cuts: state.visual.kind === 'images' ? slideCuts() : null,
       look: state.look,
